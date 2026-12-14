@@ -31,6 +31,14 @@ class TwitchSite implements LiveSite {
 
   final playSessionIds = ["bdd22331a986c7f1073628f2fc5b19da", "064bc3ff1722b6f53b0b5b8c01e46ca5"];
 
+  /// 播放器（mpv/ffmpeg）拉取分片只需要这几个头。
+  /// GQL 用的 client-id / accept 对 CDN 无用，accept-encoding 交给播放器自己协商。
+  Map<String, String> get playHeaders => {
+        'user-agent': defaultUa,
+        'accept-language': 'en-US,en;q=0.9',
+        'referer': '$baseUrl/',
+      };
+
   void getRequestHeaders() {
     headers['device-id'] = getDeviceId();
     // no token
@@ -112,7 +120,8 @@ class TwitchSite implements LiveSite {
       // 随机选择一个sessionId
       var random = Random();
       var playSessionId = playSessionIds[random.nextInt(playSessionIds.length)];
-      var epochSecondsStr = DateTime.timestamp().second.toString();
+      // p 需要 epoch 秒；之前取的是「分钟内的秒数」(0-59)
+      var epochSecondsStr = (DateTime.now().millisecondsSinceEpoch ~/ 1000).toString();
       var params = {
         "acmb": "e30=",
         "allow_source": "true",
@@ -191,7 +200,7 @@ class TwitchSite implements LiveSite {
   }) async {
     return LivePlayUrl(
       urls: [quality.data],
-      headers: headers,
+      headers: playHeaders,
     );
   }
 
