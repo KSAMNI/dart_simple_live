@@ -130,6 +130,7 @@ class AppSettingsController extends GetxController {
     getBilibiliLoginTip();
 
     getPlayerBufferSize();
+    getPlayerBufferSecs();
 
     getLogEnable();
     if (logEnable.value) {
@@ -340,6 +341,11 @@ class AppSettingsController extends GetxController {
 
   @SettingItem(defaultValue: 32, key: LocalStorageService.kPlayerBufferSize)
   var playerBufferSize = 32.obs;
+
+  /// 直播流缓冲时长（秒）：对应 mpv cache-secs / demuxer-readahead-secs
+  /// 0 表示关闭前瞻缓存（低内存），弱网或跨境流易频繁转圈
+  @SettingItem(defaultValue: 10, key: LocalStorageService.kPlayerBufferSecs)
+  var playerBufferSecs = 10.obs;
 
   @SettingItem(defaultValue: false, key: LocalStorageService.kPlayerAutoPause)
   var playerAutoPause = false.obs;

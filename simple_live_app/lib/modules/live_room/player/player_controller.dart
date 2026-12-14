@@ -56,29 +56,51 @@ mixin PlayerMixin {
       // 通过错误参数强制media_kit不seek, 解决了加载-pause-seek 在直播流上的开屏问题
       await pp.setProperty('force-seekable', 'yes');
     }
-    // 低内存管理
+    // 缓冲管理（直播流见下方；mpv 文档：https://mpv.io/manual/stable/#cache）
     //
-    // 根据：https://mpv.io/manual/stable/#cache
-    // --cache=<yes|no|auto>// --cache-secs=<seconds>
+    // --cache=<yes|no|auto>
+    // --cache-secs=<seconds>
+    // --demuxer-readahead-secs=<seconds>
     // --demuxer-seekable-cache=<yes|no|auto>
     // --demuxer-max-back-bytes=<bytesize>
-    // --demuxer-donate-buffer==<yes|no>
+    // --demuxer-donate-buffer=<yes|no>
     //
-    // 内存换空间, 同时通过调整参数禁用mpv回放缓存（直播暂时不需要）
-    // hls流/令牌流/.. 根据mdk-sdk作者回复, rtsp 在 ffmpeg存在内存泄露, 这意味着我们只能等待修复
-    // temporary fix of android platform
+    // media_kit 默认已开启 cache，demuxer-max-bytes=32MB。
+    // HLS 直播一般是 2s 一个分片，Twitch 这类跨境线路单分片下载常常接近或超过
+    // 分片时长，若没有前瞻缓存，每到分片边界都要等下载完成，表现就是每隔两三秒
+    // 转一次圈。因此这里按「缓冲时长」设置保留前瞻缓存，只有设为 0 时才回退到
+    // 旧的零缓存/低内存行为。
+    final bufferSecs = AppSettingsController.instance.playerBufferSecs.value;
     if (!Platform.isAndroid) {
-      await pp.setProperty("cache", "no");
-      await pp.setProperty("cache-secs", "0");
-      await pp.setProperty('demuxer-seekable-cache', 'no');
-      await pp.setProperty('demuxer-donate-buffer', 'no');
-      await pp.setProperty("demuxer-max-back-bytes", "0");
+      if (bufferSecs <= 0) {
+        // 低内存模式：不使用前瞻与回退缓存
+        await pp.setProperty("cache", "no");
+        await pp.setProperty("cache-secs", "0");
+        await pp.setProperty('demuxer-seekable-cache', 'no');
+        await pp.setProperty('demuxer-donate-buffer', 'no');
+        await pp.setProperty("demuxer-max-back-bytes", "0");
+      } else {
+        await pp.setProperty("cache", "yes");
+        await pp.setProperty("cache-secs", "$bufferSecs");
+        await pp.setProperty("demuxer-readahead-secs", "$bufferSecs");
+        await pp.setProperty('demuxer-seekable-cache', 'yes');
+        await pp.setProperty('demuxer-donate-buffer', 'no');
+        // 直播不回退缓存，避免内存持续上涨
+        await pp.setProperty("demuxer-max-back-bytes", "0");
+      }
+    } else if (bufferSecs > 0) {
+      // Android 由 media_kit 默认开启缓存，这里只覆盖前瞻时长
+      await pp.setProperty("cache-secs", "$bufferSecs");
+      await pp.setProperty("demuxer-readahead-secs", "$bufferSecs");
     }
     // 在所有平台上正确启用双重缓存,覆写mpv设置
     if (AppSettingsController.instance.videoDoubleBuffering.value) {
       final directory = await getTemporaryDirectory();
       await pp.setProperty("cache", "yes");
-      await pp.setProperty("cache-secs", "3");
+      if (bufferSecs <= 0) {
+        // 缓冲时长设为 0 但开启了双重缓存时，沿用旧的 3 秒
+        await pp.setProperty("cache-secs", "3");
+      }
       await pp.setProperty('demuxer-seekable-cache', 'yes');
       await pp.setProperty('demuxer-donate-buffer', 'yes');
       await pp.setProperty("demuxer-cache-dir", directory.path);

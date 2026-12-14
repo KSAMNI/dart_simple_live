@@ -263,6 +263,15 @@ extension AppSettingsControllerSettingGen on AppSettingsController {
     playerBufferSize.value = LocalStorageService.instance.getValue(kPlayerBufferSize, 32);
   }
 
+  void setPlayerBufferSecs(int e) {
+    playerBufferSecs.value = e;
+    LocalStorageService.instance.setValue(kPlayerBufferSecs, e);
+  }
+
+  void getPlayerBufferSecs() {
+    playerBufferSecs.value = LocalStorageService.instance.getValue(kPlayerBufferSecs, 10);
+  }
+
   void setPlayerAutoPause(bool e) {
     playerAutoPause.value = e;
     LocalStorageService.instance.setValue(kPlayerAutoPause, e);
@@ -600,6 +609,7 @@ const String kAutoExitDuration = "AutoExitDuration";
 const String kRoomAutoExitDuration = "RoomAutoExitDuration";
 const String kPlayerCompatMode = "PlayerCompatMode";
 const String kPlayerBufferSize = "PlayerBufferSize";
+const String kPlayerBufferSecs = "PlayerBufferSecs";
 const String kPlayerAutoPause = "PlayerAutoPause";
 const String kAutoFullScreen = "AutoFullScreen";
 const String kVerticalDragLock = "VerticalDragLock";

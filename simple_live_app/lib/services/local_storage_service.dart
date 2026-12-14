@@ -134,6 +134,9 @@ class LocalStorageService extends GetxService {
   /// 播放器缓冲区大小
   static const String kPlayerBufferSize = "PlayerBufferSize";
 
+  /// 直播流缓冲时长（秒），0 表示关闭缓存（低内存）
+  static const String kPlayerBufferSecs = "PlayerBufferSecs";
+
   /// 播放器强制使用HTTPS
   static const String kPlayerForceHttps = "PlayerForceHttps";
 

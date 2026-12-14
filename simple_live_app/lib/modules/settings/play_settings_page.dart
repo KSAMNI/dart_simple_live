@@ -56,21 +56,25 @@ class PlaySettingsPage extends GetView<AppSettingsController> {
                     ),
                   ),
                 ),
-                // AppStyle.divider,
-                // Obx(
-                //   () => SettingsNumber(
-                //     title: "缓冲区大小",
-                //     subtitle: "若播放卡顿可尝试调高此选项",
-                //     value: controller.playerBufferSize.value,
-                //     min: 32,
-                //     max: 1024,
-                //     step: 4,
-                //     unit: "MB",
-                //     onChanged: (e) {
-                //       controller.setPlayerBufferSize(e);
-                //     },
-                //   ),
-                // ),
+                AppStyle.divider,
+                Obx(
+                  () => SettingsMenu<int>(
+                    title: "直播缓冲时长",
+                    subtitle: "播放卡顿/转圈可调高；数值越大越抗抖动，直播延迟也越高",
+                    value: controller.playerBufferSecs.value,
+                    valueMap: const {
+                      0: "关闭(低内存)",
+                      3: "3 秒",
+                      5: "5 秒",
+                      10: "10 秒",
+                      20: "20 秒",
+                      30: "30 秒",
+                    },
+                    onChanged: (e) {
+                      controller.setPlayerBufferSecs(e);
+                    },
+                  ),
+                ),
                 AppStyle.divider,
                 Obx(
                   () => SettingsSwitch(
