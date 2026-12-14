@@ -31,6 +31,7 @@ import 'package:simple_live_app/services/db_service.dart';
 import 'package:simple_live_app/services/follow_block_service.dart';
 import 'package:simple_live_app/services/follow_service.dart';
 import 'package:simple_live_app/services/history_service.dart';
+import 'package:simple_live_app/services/hls_proxy_service.dart';
 import 'package:simple_live_app/services/hot_key_service.dart';
 import 'package:simple_live_app/widgets/desktop_refresh_button.dart';
 import 'package:simple_live_app/widgets/follow_user_item.dart';
@@ -645,7 +646,14 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
       SmartDialog.showToast("无法读取播放地址");
       return;
     }
-    playUrls.assignAll(playUrl.urls); // 深拷贝
+    var urls = playUrl.urls;
+    // Twitch: HLS 改走本地代理
+    // mpv 的自定义 IO 会禁用 ffmpeg 的连接复用，跨境分片每片都要重新握手，
+    // 取流速度低于播放速度时解复用缓存永远填不满，表现为每个分片卡一次。
+    if (site.id == Constant.kTwitch && AppSettingsController.instance.enableHlsProxy.value) {
+      urls = await HlsProxyService.instance.proxyAll(urls, headers: playUrl.headers);
+    }
+    playUrls.assignAll(urls); // 深拷贝
     playHeaders = playUrl.headers;
     currentLineIndex = 0;
     currentLineInfo.value = "线路${currentLineIndex + 1}";
@@ -667,7 +675,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
 
     final mediaList = playUrls.map((url) {
       var finalUrl = url;
-      if (AppSettingsController.instance.playerForceHttps.value) {
+      if (AppSettingsController.instance.playerForceHttps.value && !finalUrl.startsWith("http://127.0.0.1")) {
         finalUrl = finalUrl.replaceAll("http://", "https://");
       }
       return Media(finalUrl, httpHeaders: playHeaders);
@@ -818,8 +826,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
   /// 当前直播间在关注列表中的分类名（未关注时为“全部”）
   String get currentFollowTag {
     var id = "${site.id}_$roomId";
-    var follow =
-        FollowService.instance.followList.firstWhereOrNull((u) => u.id == id);
+    var follow = FollowService.instance.followList.firstWhereOrNull((u) => u.id == id);
     return follow?.tag ?? "全部";
   }
 
@@ -830,8 +837,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
       title: "选择分类",
       child: Obx(
         () {
-          var follow = FollowService.instance.followList
-              .firstWhereOrNull((u) => u.id == id);
+          var follow = FollowService.instance.followList.firstWhereOrNull((u) => u.id == id);
           if (follow == null) {
             return const Padding(
               padding: EdgeInsets.all(24),

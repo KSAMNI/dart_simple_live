@@ -137,6 +137,9 @@ class LocalStorageService extends GetxService {
   /// 直播流缓冲时长（秒），0 表示关闭缓存（低内存）
   static const String kPlayerBufferSecs = "PlayerBufferSecs";
 
+  /// 直播流本地 HLS 代理（复用连接 + 预取分片），当前用于 Twitch
+  static const String kEnableHlsProxy = "EnableHlsProxy";
+
   /// 播放器强制使用HTTPS
   static const String kPlayerForceHttps = "PlayerForceHttps";
 

@@ -78,6 +78,17 @@ class PlaySettingsPage extends GetView<AppSettingsController> {
                 AppStyle.divider,
                 Obx(
                   () => SettingsSwitch(
+                    title: "直播流代理",
+                    subtitle: "复用连接并预取分片，修复 Twitch 每个分片卡一次（仅 Twitch 生效）",
+                    value: controller.enableHlsProxy.value,
+                    onChanged: (e) {
+                      controller.setEnableHlsProxy(e);
+                    },
+                  ),
+                ),
+                AppStyle.divider,
+                Obx(
+                  () => SettingsSwitch(
                     title: "进入后台自动暂停",
                     value: controller.playerAutoPause.value,
                     onChanged: (e) {

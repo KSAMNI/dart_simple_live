@@ -272,6 +272,15 @@ extension AppSettingsControllerSettingGen on AppSettingsController {
     playerBufferSecs.value = LocalStorageService.instance.getValue(kPlayerBufferSecs, 10);
   }
 
+  void setEnableHlsProxy(bool e) {
+    enableHlsProxy.value = e;
+    LocalStorageService.instance.setValue(kEnableHlsProxy, e);
+  }
+
+  void getEnableHlsProxy() {
+    enableHlsProxy.value = LocalStorageService.instance.getValue(kEnableHlsProxy, true);
+  }
+
   void setPlayerAutoPause(bool e) {
     playerAutoPause.value = e;
     LocalStorageService.instance.setValue(kPlayerAutoPause, e);
@@ -610,6 +619,7 @@ const String kRoomAutoExitDuration = "RoomAutoExitDuration";
 const String kPlayerCompatMode = "PlayerCompatMode";
 const String kPlayerBufferSize = "PlayerBufferSize";
 const String kPlayerBufferSecs = "PlayerBufferSecs";
+const String kEnableHlsProxy = "EnableHlsProxy";
 const String kPlayerAutoPause = "PlayerAutoPause";
 const String kAutoFullScreen = "AutoFullScreen";
 const String kVerticalDragLock = "VerticalDragLock";

@@ -131,6 +131,7 @@ class AppSettingsController extends GetxController {
 
     getPlayerBufferSize();
     getPlayerBufferSecs();
+    getEnableHlsProxy();
 
     getLogEnable();
     if (logEnable.value) {
@@ -347,6 +348,10 @@ class AppSettingsController extends GetxController {
   @SettingItem(defaultValue: 10, key: LocalStorageService.kPlayerBufferSecs)
   var playerBufferSecs = 10.obs;
 
+  /// 直播流本地 HLS 代理：复用连接到 CDN 并预取分片（当前仅 Twitch 生效）
+  @SettingItem(defaultValue: true, key: LocalStorageService.kEnableHlsProxy)
+  var enableHlsProxy = true.obs;
+
   @SettingItem(defaultValue: false, key: LocalStorageService.kPlayerAutoPause)
   var playerAutoPause = false.obs;
 
@@ -356,7 +361,7 @@ class AppSettingsController extends GetxController {
   // 滑动调节亮度/音量上下滑动手势控制
   @SettingItem(defaultValue: false, key: LocalStorageService.kVerticalDragLock)
   var verticalDragLock = false.obs;
-  
+
   // 控制全屏模式是否弹出SC
   @SettingItem(defaultValue: false, key: 'kAutoShowFullSCEnable')
   var autoShowFullSCEnable = false.obs;
