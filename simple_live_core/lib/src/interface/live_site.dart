@@ -10,6 +10,7 @@ import '../model/live_play_url.dart';
 import '../model/live_room_detail.dart';
 import '../model/live_room_status.dart';
 import '../model/live_search_result.dart';
+import '../model/live_send_danmaku_result.dart';
 
 import '../model/live_category.dart';
 import '../model/live_play_quality.dart';
@@ -133,5 +134,19 @@ class LiveSite {
   /// 获取账号数据
   Future<AccountInfo> getAccountInfo({required String credential}) {
     return Future.value(AccountInfo());
+  }
+
+  /// 是否支持发送弹幕
+  bool get supportsSendDanmaku => false;
+
+  /// 当前站点单条弹幕建议最大字数
+  int get maxDanmakuLength => 30;
+
+  /// 发送弹幕（依赖站点当前已注入的登录凭证）
+  Future<LiveSendDanmakuResult> sendDanmaku({
+    required LiveRoomDetail detail,
+    required String message,
+  }) {
+    return Future.value(LiveSendDanmakuResult.unsupported());
   }
 }

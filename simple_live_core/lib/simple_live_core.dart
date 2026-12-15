@@ -26,3 +26,4 @@ export 'src/model/live_anchor_item.dart';
 export 'src/model/live_play_url.dart';
 export 'src/model/account_info.dart';
 export 'src/model/account_qr_code.dart';
+export 'src/model/live_send_danmaku_result.dart';

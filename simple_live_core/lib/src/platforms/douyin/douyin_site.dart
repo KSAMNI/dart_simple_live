@@ -864,4 +864,20 @@ class DouyinSite implements LiveSite {
     // TODO: implement getQRPollResult
     throw UnimplementedError();
   }
+
+  @override
+  bool get supportsSendDanmaku => false;
+
+  @override
+  int get maxDanmakuLength => 50;
+
+  @override
+  Future<LiveSendDanmakuResult> sendDanmaku({
+    required LiveRoomDetail detail,
+    required String message,
+  }) {
+    return Future.value(
+      LiveSendDanmakuResult.unsupported(message: '抖音直播暂不支持发送弹幕'),
+    );
+  }
 }

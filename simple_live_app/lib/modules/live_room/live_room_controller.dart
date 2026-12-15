@@ -26,6 +26,7 @@ import 'package:simple_live_app/modules/live_room/danmaku/danmaku_emoticon.dart'
 import 'package:simple_live_app/modules/live_room/player/player_controller.dart';
 import 'package:simple_live_app/modules/live_room/player/player_controls.dart';
 import 'package:simple_live_app/modules/settings/danmu_settings_page.dart';
+import 'package:simple_live_app/routes/route_path.dart';
 import 'package:simple_live_app/rust/api/danmaku_mask.dart';
 import 'package:simple_live_app/services/db_service.dart';
 import 'package:simple_live_app/services/follow_block_service.dart';
@@ -33,6 +34,7 @@ import 'package:simple_live_app/services/follow_service.dart';
 import 'package:simple_live_app/services/history_service.dart';
 import 'package:simple_live_app/services/hls_proxy_service.dart';
 import 'package:simple_live_app/services/hot_key_service.dart';
+import 'package:simple_live_app/services/platform_service.dart';
 import 'package:simple_live_app/widgets/desktop_refresh_button.dart';
 import 'package:simple_live_app/widgets/follow_user_item.dart';
 import 'package:simple_live_app/widgets/superchat_card.dart';
@@ -141,6 +143,30 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
   // ui control
   RxBool showMessagePanel = true.obs;
 
+  /// 发弹幕输入与发送状态
+  final TextEditingController danmakuTextController = TextEditingController();
+  final FocusNode danmakuFocusNode = FocusNode();
+  final RxBool isSendingDanmaku = false.obs;
+  final RxInt sendCooldownSeconds = 0.obs;
+  Timer? _sendCooldownTimer;
+
+  /// 本人发弹幕本地回显缓存（内容 -> 发送时间），用于 10 秒内广播去重避免双显
+  final Map<String, DateTime> _recentLocalEchoes = {};
+  static const Duration _kLocalEchoDedupWindow = Duration(seconds: 10);
+
+  /// 当前平台是否支持发送弹幕
+  bool get supportsSendDanmaku => site.liveSite.supportsSendDanmaku;
+
+  /// 当前平台单条弹幕最大字数
+  int get maxDanmakuLength => site.liveSite.maxDanmakuLength;
+
+  /// 当前平台账号是否已登录（依赖 RxList，在 Obx 中可自动响应登录态变化）
+  bool get isCurrentSiteLoggedIn => PlatformService.instance.isSiteLoggedIn(site.id);
+
+  /// 当前平台登录账号昵称
+  String get currentAccountUserName =>
+      PlatformService.instance.getAccountBySiteId(site.id)?.userName?.trim() ?? '';
+
   @override
   void onInit() {
     WidgetsBinding.instance.addObserver(this);
@@ -148,6 +174,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
       FollowService.instance.loadData();
     }
     _initHotKey();
+    danmakuFocusNode.addListener(_onDanmakuFocusChanged);
     initAutoExit();
     showDanmakuState.value = AppSettingsController.instance.danmuEnable.value;
     followed.value = FollowService.instance.getFollowExist("${site.id}_$roomId");
@@ -213,6 +240,210 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
 
   void setShowMessagePanel() {
     showMessagePanel.value = !showMessagePanel.value;
+    if (!showMessagePanel.value) {
+      _releaseDanmakuFocus();
+    }
+  }
+
+  @override
+  void enterFullScreen() {
+    _releaseDanmakuFocus();
+    super.enterFullScreen();
+  }
+
+  /// 同步输入焦点到桌面端全局热键（capture=true 时暂停热键，避免输入误触发）
+  void _setHotKeyPaused(bool paused) {
+    if (Platform.isAndroid || Platform.isIOS) {
+      return;
+    }
+    if (Get.isRegistered<HotKeyService>()) {
+      HotKeyService.instance.capture.value = paused;
+    }
+  }
+
+  void _onDanmakuFocusChanged() {
+    _setHotKeyPaused(danmakuFocusNode.hasFocus);
+  }
+
+  /// 释放输入框焦点并恢复全局热键
+  void _releaseDanmakuFocus() {
+    if (danmakuFocusNode.hasFocus) {
+      danmakuFocusNode.unfocus();
+    }
+    _setHotKeyPaused(false);
+  }
+
+  /// 跳转账号管理页完成当前平台登录
+  void openAccountLogin() {
+    _releaseDanmakuFocus();
+    Get.toNamed(RoutePath.kSettingsAccount);
+  }
+
+  /// 发送一条弹幕到当前直播间
+  Future<void> sendDanmaku() async {
+    // 1. 防重入与前置条件校验
+    if (!supportsSendDanmaku || isSendingDanmaku.value) {
+      return;
+    }
+    if (sendCooldownSeconds.value > 0) {
+      SmartDialog.showToast('请等待 ${sendCooldownSeconds.value} 秒后再发送');
+      return;
+    }
+    if (!isCurrentSiteLoggedIn) {
+      SmartDialog.showToast('请先登录${site.name}账号');
+      return;
+    }
+    final curDetail = detail.value;
+    if (curDetail == null) {
+      SmartDialog.showToast('直播间信息尚未加载完成');
+      return;
+    }
+    final text = danmakuTextController.text.trim();
+    if (text.isEmpty) {
+      return;
+    }
+    if (text.runes.length > maxDanmakuLength) {
+      SmartDialog.showToast('弹幕长度不能超过 $maxDanmakuLength 字');
+      return;
+    }
+
+    // 2. 发起平台弹幕发送请求，记录房间快照防止切房期间误操作新房间状态
+    final requestSiteId = site.id;
+    final requestRoomId = roomId;
+    isSendingDanmaku.value = true;
+    LiveSendDanmakuResult result;
+    try {
+      result = await site.liveSite.sendDanmaku(
+        detail: curDetail,
+        message: text,
+      );
+    } catch (e) {
+      Log.logPrint(e);
+      result = LiveSendDanmakuResult.failed();
+    } finally {
+      if (!isClosed && site.id == requestSiteId && roomId == requestRoomId) {
+        isSendingDanmaku.value = false;
+      }
+    }
+
+    // 请求返回时若已退出或切换房间，忽略本次结果
+    if (isClosed || site.id != requestSiteId || roomId != requestRoomId) {
+      return;
+    }
+
+    // 3. 发送成功：清草稿、启冷却、本地立即回显并恢复桌面端连续输入焦点
+    if (result.isSuccess) {
+      danmakuTextController.clear();
+      _startSendCooldown(result.cooldownMs ?? 2000);
+      _echoLocalDanmaku(text);
+
+      final isDesktop = Platform.isWindows || Platform.isLinux || Platform.isMacOS;
+      if (isDesktop && showMessagePanel.value && !fullScreenState.value) {
+        danmakuFocusNode.requestFocus();
+      }
+      return;
+    }
+
+    // 4. 发送失败：保留草稿便于用户修改重发，按需同步平台限频冷却
+    SmartDialog.showToast(result.message);
+    if (result.status == LiveSendDanmakuStatus.rateLimited && result.cooldownMs != null) {
+      _startSendCooldown(result.cooldownMs!);
+    }
+  }
+
+  /// 启动发弹幕冷却倒计时（按秒向上取整）
+  void _startSendCooldown(int cooldownMs) {
+    _sendCooldownTimer?.cancel();
+    final seconds = (cooldownMs / 1000).ceil();
+    if (seconds <= 0) {
+      sendCooldownSeconds.value = 0;
+      return;
+    }
+
+    sendCooldownSeconds.value = seconds;
+    _sendCooldownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (sendCooldownSeconds.value <= 1) {
+        sendCooldownSeconds.value = 0;
+        timer.cancel();
+      } else {
+        sendCooldownSeconds.value -= 1;
+      }
+    });
+  }
+
+  /// 本人发送成功后直接回显到聊天栏与弹幕层，绕过去重与粉丝牌过滤
+  void _echoLocalDanmaku(String text) {
+    final now = DateTime.now();
+    _pruneLocalEchoes(now);
+    _recentLocalEchoes[text] = now;
+
+    final name = currentAccountUserName.isNotEmpty ? currentAccountUserName : '我';
+    final msg = LiveMessage(
+      type: LiveMessageType.chat,
+      userName: name,
+      message: text,
+      color: LiveMessageColor.white,
+    );
+
+    if (messages.length > _kMaxChatMessageCount && !disableAutoScroll.value) {
+      messages.removeAt(0);
+    }
+    messages.add(msg);
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => chatScrollToBottom(),
+    );
+
+    if (liveStatus.value && !isBackground) {
+      addDanmaku([
+        DanmakuContentItem(
+          msg.message,
+          color: Color.fromARGB(255, msg.color.r, msg.color.g, msg.color.b),
+        ),
+      ]);
+    }
+  }
+
+  /// 清理超过去重窗口的本地回显记录
+  void _pruneLocalEchoes(DateTime now) {
+    _recentLocalEchoes.removeWhere(
+      (_, sentAt) => now.difference(sentAt) > _kLocalEchoDedupWindow,
+    );
+  }
+
+  /// 判断广播弹幕是否命中近期本地回显，命中则消费并跳过防双显
+  bool _consumeLocalEchoIfMatched(LiveMessage msg) {
+    if (_recentLocalEchoes.isEmpty) {
+      return false;
+    }
+
+    final now = DateTime.now();
+    _pruneLocalEchoes(now);
+
+    final text = msg.message.trim();
+    if (!_recentLocalEchoes.containsKey(text)) {
+      return false;
+    }
+
+    if (!_isLocalSenderMatch(msg.userName.trim(), currentAccountUserName)) {
+      return false;
+    }
+
+    _recentLocalEchoes.remove(text);
+    return true;
+  }
+
+  /// 校验广播发送者是否为当前登录用户（兼容匿名通道昵称脱敏）
+  bool _isLocalSenderMatch(String incomingName, String myName) {
+    if (myName.isEmpty || incomingName.isEmpty || incomingName == myName) {
+      return true;
+    }
+    if (incomingName.contains('*')) {
+      final prefix = incomingName.split('*').first;
+      if (prefix.isNotEmpty && myName.startsWith(prefix)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   void _initDanmakuMask() async {
@@ -369,6 +600,11 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
   /// 接收到WebSocket信息
   void onWSMessage(LiveMessage msg) async {
     if (msg.type == LiveMessageType.chat) {
+      // 优先消费本人 10 秒内已本地回显的广播弹幕，避免聊天栏与弹幕层双显
+      if (_consumeLocalEchoIfMatched(msg)) {
+        return;
+      }
+
       // 关键词屏蔽检查
       for (var keyword in AppSettingsController.instance.shieldList) {
         Pattern? pattern;
@@ -1471,6 +1707,15 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     rxSite.value = site;
     rxRoomId.value = roomId;
 
+    // 清理发弹幕输入态、冷却计时与本地回显缓存
+    _releaseDanmakuFocus();
+    _sendCooldownTimer?.cancel();
+    _sendCooldownTimer = null;
+    sendCooldownSeconds.value = 0;
+    isSendingDanmaku.value = false;
+    danmakuTextController.clear();
+    _recentLocalEchoes.clear();
+
     // 清除全部消息
     liveDanmaku.stop();
     messages.clear();
@@ -1530,6 +1775,12 @@ ${error?.stackTrace}''');
     scrollController.removeListener(scrollListener);
     autoExitTimer?.cancel();
     danmakuTimer?.cancel();
+    _sendCooldownTimer?.cancel();
+    _sendCooldownTimer = null;
+    danmakuFocusNode.removeListener(_onDanmakuFocusChanged);
+    _setHotKeyPaused(false);
+    danmakuTextController.dispose();
+    danmakuFocusNode.dispose();
     HistoryService.instance.stop();
 
     liveDanmaku.stop();

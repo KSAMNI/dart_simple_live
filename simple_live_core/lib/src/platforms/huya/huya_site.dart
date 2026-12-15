@@ -9,6 +9,7 @@ import 'package:simple_live_core/src/model/account_info.dart';
 import 'package:simple_live_core/src/model/account_qr_code.dart';
 import 'package:simple_live_core/src/platforms/huya/common/huya_request_params.dart';
 import 'package:simple_live_core/src/platforms/huya/huya_utils.dart';
+import 'package:simple_live_core/src/platforms/huya/huya_message_sender.dart';
 import 'package:simple_live_core/src/platforms/huya/tars/get_cdn_token_ex_req.dart';
 import 'package:simple_live_core/src/platforms/huya/tars/get_cdn_token_ex_resp.dart';
 import 'package:simple_live_core/src/platforms/huya/tars/types.dart';
@@ -36,6 +37,11 @@ class HuyaSite implements LiveSite {
 
   // 是否是vip房间 详见：https://diy-assets.msstatic.com/lzlfilefolder/huya-vip-scope.html?halfscreen=1&hidebar=1
   bool _isVipRoom = false; // getRoomDetail update;only 4k needs, temp set
+
+  static final RegExp _controlCharRegExp = RegExp(r'[\x00-\x1f\x7f]');
+
+  String _cookie = '';
+  int _uid = 0;
 
   @override
   String id = "huya";
@@ -320,13 +326,19 @@ class HuyaSite implements LiveSite {
             ),
           );
         } else {
-          // fix: type 'Null' is not a subtype of type 'HuyaDanmakuArgs' in type cast
-          // because live-controller try to huya-danmaku.start whether online or not
+          // 未开播时也尝试从 TT_ROOM_DATA 读取频道与主播 ID，避免缺少弹幕参数
+          final topSid = int.tryParse(roomDataJson['id']?.toString() ?? '') ?? 0;
+          final subSid = int.tryParse(roomDataJson['sid']?.toString() ?? '') ?? 0;
+          final uid = int.tryParse(roomDataJson['uid']?.toString() ?? '') ??
+              (streamDataGameLiveInfo is Map
+                  ? int.tryParse(streamDataGameLiveInfo['uid']?.toString() ?? '')
+                  : null) ??
+              0;
           result = result.updateDanmakuData(
             HuyaDanmakuArgs(
-              ayyuid: 0,
-              topSid: 0,
-              subSid: 0,
+              ayyuid: uid,
+              topSid: topSid,
+              subSid: subSid,
             ),
           );
         }
@@ -630,16 +642,167 @@ class HuyaSite implements LiveSite {
 
   @override
   void setSiteAttrs(String data) {
-    final map = jsonDecode(data) as Map<String, dynamic>;
-    if (map.containsKey('ua')) {
-      HYSDK_UA = map['ua'] as String;
+    if (data.trim().isEmpty) {
+      return;
+    }
+
+    try {
+      final decoded = jsonDecode(data);
+      if (decoded is! Map) {
+        return;
+      }
+
+      if (decoded['ua'] is String) {
+        HYSDK_UA = decoded['ua'] as String;
+      }
+
+      if (decoded.containsKey('cookie') && decoded['cookie'] is String) {
+        _cookie = (decoded['cookie'] as String).trim();
+        _uid = _cookie.isEmpty ? 0 : (HuyaAuthCookie.parse(_cookie)?.uid ?? 0);
+      }
+    } catch (e) {
+      CoreLog.error('解析虎牙站点属性失败: $e');
     }
   }
 
   @override
-  Future<AccountInfo> getAccountInfo({required String credential}) {
-    // TODO: implement getAccountInfo
-    throw UnimplementedError();
+  Future<AccountInfo> getAccountInfo({required String credential}) async {
+    // 1. 解析凭证 JSON 并校验 Cookie 基础格式与关键鉴权字段
+    String rawCookie = '';
+    try {
+      final decoded = jsonDecode(credential);
+      if (decoded is Map && decoded['cookie'] is String) {
+        rawCookie = decoded['cookie'] as String;
+      }
+    } catch (_) {
+      return AccountInfo();
+    }
+
+    final auth = HuyaAuthCookie.parse(rawCookie);
+    if (auth == null) {
+      return AccountInfo();
+    }
+
+    // 2. 请求虎牙官方登录态校验接口
+    try {
+      final responseText = await HttpClient.instance.getText(
+        'https://l.huya.com/udb_web/udbport2.php',
+        queryParameters: const <String, dynamic>{
+          'm': 'HuyaLogin',
+          'do': 'checkLogin',
+        },
+        header: <String, dynamic>{
+          'Cookie': auth.cookie,
+          'Referer': 'https://www.huya.com/',
+          'Origin': 'https://www.huya.com',
+          'User-Agent': kHuyaDesktopUa,
+        },
+      );
+
+      final decoded = jsonDecode(responseText);
+      if (decoded is! Map) {
+        return AccountInfo();
+      }
+
+      // 3. 校验登录态与有效 UID
+      final isLogined = decoded['isLogined'];
+      final loggedIn = isLogined == true || isLogined == 1 || isLogined == '1';
+      final parsedUid = int.tryParse(decoded['uid']?.toString() ?? '') ?? 0;
+      if (!loggedIn || parsedUid <= 0) {
+        return AccountInfo();
+      }
+
+      // 4. 提取昵称与头像并缓存 UID
+      final rawNick = decoded['userNick']?.toString().trim() ?? '';
+      final nick = rawNick.isNotEmpty ? rawNick : '虎牙用户';
+
+      var avatar = '';
+      if (decoded['avatar'] is String &&
+          (decoded['avatar'] as String).trim().isNotEmpty) {
+        avatar = (decoded['avatar'] as String).trim();
+      } else if (decoded['portrait'] is String &&
+          (decoded['portrait'] as String).trim().isNotEmpty) {
+        avatar = (decoded['portrait'] as String).trim();
+      }
+
+      _uid = parsedUid;
+      return AccountInfo(
+        name: nick,
+        avatar: avatar,
+        uid: parsedUid.toString(),
+        credential: credential,
+        isValid: true,
+      );
+    } catch (e) {
+      CoreLog.error('校验虎牙账号登录态失败: $e');
+      return AccountInfo();
+    }
+  }
+
+  @override
+  bool get supportsSendDanmaku => true;
+
+  @override
+  int get maxDanmakuLength => 30;
+
+  @override
+  Future<LiveSendDanmakuResult> sendDanmaku({
+    required LiveRoomDetail detail,
+    required String message,
+  }) async {
+    // 1. 校验弹幕内容与字数限制
+    final text = message.trim();
+    if (text.isEmpty) {
+      return LiveSendDanmakuResult.rejected(message: '弹幕内容不能为空');
+    }
+    if (_controlCharRegExp.hasMatch(text)) {
+      return LiveSendDanmakuResult.rejected(message: '弹幕内容包含非法控制字符');
+    }
+    if (text.runes.length > maxDanmakuLength) {
+      return LiveSendDanmakuResult.rejected(
+        message: '弹幕内容超出 $maxDanmakuLength 字限制',
+      );
+    }
+
+    // 2. 校验登录态与鉴权 Cookie
+    if (_cookie.isEmpty) {
+      return LiveSendDanmakuResult.needLogin(message: '请先登录虎牙账号');
+    }
+    final auth = HuyaAuthCookie.parse(_cookie);
+    if (auth == null) {
+      return LiveSendDanmakuResult.needLogin(message: '虎牙登录凭证无效，请重新登录');
+    }
+
+    // 3. 提取直播间弹幕通道参数
+    final args = detail.danmakuData is HuyaDanmakuArgs
+        ? detail.danmakuData as HuyaDanmakuArgs
+        : null;
+    if (args == null ||
+        args.topSid <= 0 ||
+        args.subSid <= 0 ||
+        args.ayyuid <= 0) {
+      return LiveSendDanmakuResult.rejected(
+        message: '当前直播间弹幕通道参数不完整，暂无法发送弹幕',
+      );
+    }
+
+    // 4. 通过一次性鉴权 WebSocket 发送弹幕（优先使用已校验缓存 UID）
+    final effectiveAuth = (_uid > 0 && _uid != auth.uid)
+        ? HuyaAuthCookie(
+            uid: _uid,
+            bizToken: auth.bizToken,
+            guid: auth.guid,
+            cookie: auth.cookie,
+          )
+        : auth;
+
+    return HuyaMessageSender.send(
+      auth: effectiveAuth,
+      topSid: args.topSid,
+      subSid: args.subSid,
+      presenterUid: args.ayyuid,
+      content: text,
+    );
   }
 
   @override

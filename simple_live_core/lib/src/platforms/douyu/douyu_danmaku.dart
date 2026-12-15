@@ -155,11 +155,13 @@ class DouyuDanmaku implements LiveDanmaku {
       const int encrypted = 0;
       const int reserved = 0;
 
-      List<int> buffer = utf8.encode(body);
+      // 帧长度必须按 UTF-8 编码后的字节数计算，避免中文等多字节字符错位
+      final List<int> buffer = utf8.encode(body);
+      final int frameLength = 4 + 4 + buffer.length + 1;
 
       var writer = BinaryWriter([]);
-      writer.writeInt(4 + 4 + body.length + 1, 4, endian: Endian.little);
-      writer.writeInt(4 + 4 + body.length + 1, 4, endian: Endian.little);
+      writer.writeInt(frameLength, 4, endian: Endian.little);
+      writer.writeInt(frameLength, 4, endian: Endian.little);
       writer.writeInt(clientSendToServer, 2, endian: Endian.little);
       writer.writeInt(encrypted, 1, endian: Endian.little);
       writer.writeInt(reserved, 1, endian: Endian.little);
@@ -170,6 +172,24 @@ class DouyuDanmaku implements LiveDanmaku {
       CoreLog.error(e);
       return [];
     }
+  }
+
+  /// STT 协议转义：先将 `@` 转为 `@A`，再将 `/` 转为 `@S`
+  static String escapeStt(String value) {
+    return value.replaceAll('@', '@A').replaceAll('/', '@S');
+  }
+
+  /// 将键值映射序列化为斗鱼 STT 负载（格式：`k@=v/k2@=v2/`）
+  static String serializeStt(Map<String, Object> fields) {
+    final buffer = StringBuffer();
+    fields.forEach((key, value) {
+      buffer
+        ..write(escapeStt(key))
+        ..write('@=')
+        ..write(escapeStt(value.toString()))
+        ..write('/');
+    });
+    return buffer.toString();
   }
 
   String? deserializeDouyu(List<int> buffer) {

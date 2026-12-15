@@ -189,6 +189,43 @@ class MigrationService {
       await LocalStorageService.instance.setValue(LocalStorageService.kTagAutoMigrated, true);
       Log.i("Migration: locked manual tags for $locked follows");
     }
+
+    // 幂等补齐账号记录与 Web 登录能力（不依赖版本号判断）
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final allAccounts = DBService.instance.getAllAccounts();
+
+    // 缺少虎牙账号记录时补齐默认项
+    if (!allAccounts.any((ac) => ac.siteId == Constant.kHuya)) {
+      await DBService.instance.addAccount(
+        Account(
+          id: '3',
+          siteId: Constant.kHuya,
+          credential: jsonEncode({'cookie': ''}),
+          isActive: false,
+          supportCookieLogin: true,
+          supportWebLogin: true,
+          supportQRLogin: false,
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+      Log.i("Migration: added default huya account");
+    }
+
+    // 为主要平台的已有账号开启 Web 登录支持，保留其他字段不变
+    const webLoginSites = {
+      Constant.kBiliBili,
+      Constant.kDouyu,
+      Constant.kHuya,
+      Constant.kDouyin,
+    };
+    for (final ac in allAccounts) {
+      if (webLoginSites.contains(ac.siteId) && !ac.supportWebLogin) {
+        await DBService.instance.addAccount(
+          ac.copyWith(supportWebLogin: true),
+        );
+      }
+    }
     LocalStorageService.instance.settingsBox.put(LocalStorageService.kHiveDbVer, curAppVer);
   }
 }

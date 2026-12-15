@@ -42,11 +42,11 @@ class AccountController extends GetxController {
             child: ListTile(
               leading: const Icon(Icons.account_circle_outlined),
               title: const Text("Web登录"),
-              subtitle: const Text("填写用户名密码登录"),
+              subtitle: const Text("在内置网页中登录并自动获取登录态"),
               trailing: const Icon(Icons.chevron_right),
               onTap: () {
                 Get.back();
-                AppNavigator.toBiliBiliWebLogin(account: account);
+                AppNavigator.toAccountWebLogin(account: account);
               },
             ),
           ),
@@ -78,13 +78,29 @@ class AccountController extends GetxController {
     );
   }
 
+  /// 按平台区分手动输入 Cookie 时的关键字段提示
+  String _cookieHintText(String siteId) {
+    switch (siteId) {
+      case Constant.kBiliBili:
+        return 'SESSDATA=...; bili_jct=...; DedeUserID=...';
+      case Constant.kHuya:
+        return 'udb_uid=...; udb_biztoken=...';
+      case Constant.kDouyu:
+        return 'dy_did=...; acf_uid=...; acf_stk=...';
+      case Constant.kDouyin:
+        return 'sessionid=...; sessionid_ss=...';
+      default:
+        return '请输入完整 Cookie';
+    }
+  }
+
   void doLogin() async {
     final params = await Utils.showEditTextsDialog(
       [
         TextEditItem(
           value: '',
           label: 'cookie',
-          hintText: 'dy_did=...; acf_did=...;etc',
+          hintText: _cookieHintText(site.id),
           key: 'cookie',
         ),
         if (site.id == Constant.kDouyu) ...[

@@ -4,6 +4,7 @@ import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:simple_live_core/simple_live_core.dart';
 import 'package:simple_live_core/src/common/convert_helper.dart';
+import 'package:simple_live_core/src/common/core_error.dart';
 import 'package:simple_live_core/src/common/http_client.dart';
 
 import 'model/bilibili_user_info.dart';
@@ -680,7 +681,11 @@ class BiliBiliSite implements LiveSite {
       return;
     }
     if (map.containsKey('cookie')) {
-      cookie = map['cookie'];
+      // 同步更新 Cookie，退出登录清空 Cookie 时重置残留的 userId
+      cookie = map['cookie']?.toString() ?? '';
+      if (cookie.trim().isEmpty) {
+        userId = 0;
+      }
     }
   }
 
@@ -765,5 +770,215 @@ class BiliBiliSite implements LiveSite {
       CoreLog.e(e.toString(), s);
     }
     return res;
+  }
+
+  @override
+  bool get supportsSendDanmaku => true;
+
+  @override
+  int get maxDanmakuLength => 40;
+
+  /// 控制字符匹配规则（ASCII 0x00-0x1F 及 0x7F）
+  static final RegExp _controlCharRegExp = RegExp(r'[\x00-\x1f\x7f]');
+
+  /// 从 Cookie 字符串中提取指定键的值
+  static String extractCookieValue(String rawCookie, String key) {
+    if (rawCookie.isEmpty || key.isEmpty) {
+      return '';
+    }
+
+    for (final segment in rawCookie.split(';')) {
+      final eqIndex = segment.indexOf('=');
+      if (eqIndex <= 0) {
+        continue;
+      }
+      final name = segment.substring(0, eqIndex).trim();
+      if (name != key) {
+        continue;
+      }
+      final value = segment.substring(eqIndex + 1).trim();
+      if (value.isNotEmpty) {
+        return value;
+      }
+    }
+
+    return '';
+  }
+
+  /// 解析 B 站发送弹幕接口的响应结果
+  static LiveSendDanmakuResult parseSendDanmakuResponse(dynamic response) {
+    // 校验响应结构与错误码类型
+    if (response is! Map) {
+      return LiveSendDanmakuResult.failed(message: '哔哩哔哩返回数据格式异常');
+    }
+    final code = asT<int?>(response['code']);
+    if (code == null) {
+      return LiveSendDanmakuResult.failed(message: '哔哩哔哩返回数据格式异常');
+    }
+
+    final messageText = response['message']?.toString().trim() ?? '';
+    final msgText = response['msg']?.toString().trim() ?? '';
+    final notice = messageText.isNotEmpty ? messageText : msgText;
+
+    // 映射常见错误码
+    if (code == -101) {
+      return LiveSendDanmakuResult.needLogin(
+        message: '哔哩哔哩登录已失效，请重新登录',
+        errorCode: -101,
+      );
+    }
+    if (code == -111) {
+      return LiveSendDanmakuResult.needLogin(
+        message: '哔哩哔哩安全校验（CSRF）未通过，请重新登录',
+        errorCode: -111,
+      );
+    }
+    if (code == 10031) {
+      return LiveSendDanmakuResult.rateLimited(
+        message: '发送频率过快，请稍后再试',
+        errorCode: 10031,
+        cooldownMs: 3000,
+      );
+    }
+    if (code == 1003212) {
+      return LiveSendDanmakuResult.rejected(
+        message: '弹幕超出当前直播间字数限制',
+        errorCode: 1003212,
+      );
+    }
+    if (code != 0) {
+      return LiveSendDanmakuResult.rejected(
+        message: notice.isNotEmpty ? notice : '弹幕发送被平台拒绝（错误码：$code）',
+        errorCode: code,
+      );
+    }
+
+    // code == 0 时仍需检查静默拦截提示（message / msg）
+    final silentNotice = notice;
+    if (silentNotice.isEmpty) {
+      return LiveSendDanmakuResult.success(cooldownMs: 1500);
+    }
+    if (silentNotice == 'msg in 1s' || silentNotice == 'f') {
+      return LiveSendDanmakuResult.rateLimited(
+        message: '发送间隔过短，请稍后再试',
+        errorCode: 0,
+        cooldownMs: 2000,
+      );
+    }
+    if (silentNotice == 'msg repeat') {
+      return LiveSendDanmakuResult.rejected(
+        message: '弹幕内容与近期发言重复，已被平台拦截',
+        errorCode: 0,
+      );
+    }
+    if (silentNotice == 'max limit exceeded') {
+      return LiveSendDanmakuResult.rejected(
+        message: '弹幕触发平台发言上限限制，未上屏',
+        errorCode: 0,
+      );
+    }
+    if (silentNotice == 'k') {
+      return LiveSendDanmakuResult.rejected(
+        message: '弹幕包含屏蔽词，未上屏',
+        errorCode: 0,
+      );
+    }
+    return LiveSendDanmakuResult.rejected(
+      message: '弹幕已被平台过滤（$silentNotice）',
+      errorCode: 0,
+    );
+  }
+
+  @override
+  Future<LiveSendDanmakuResult> sendDanmaku({
+    required LiveRoomDetail detail,
+    required String message,
+  }) async {
+    // 1. 校验房间号与弹幕内容合法性
+    final roomId = detail.roomId.trim();
+    if (roomId.isEmpty) {
+      return LiveSendDanmakuResult.rejected(message: '直播间信息异常，无法发送弹幕');
+    }
+
+    final text = message.trim();
+    if (text.isEmpty) {
+      return LiveSendDanmakuResult.rejected(message: '弹幕内容不能为空');
+    }
+    if (_controlCharRegExp.hasMatch(text)) {
+      return LiveSendDanmakuResult.rejected(message: '弹幕内容包含非法控制字符');
+    }
+    if (text.runes.length > maxDanmakuLength) {
+      return LiveSendDanmakuResult.rejected(
+        message: '弹幕内容超出 $maxDanmakuLength 字限制',
+      );
+    }
+
+    // 2. 校验登录凭证（SESSDATA 与 bili_jct）
+    final sessData = extractCookieValue(cookie, 'SESSDATA');
+    if (sessData.isEmpty) {
+      return LiveSendDanmakuResult.needLogin(message: '请先登录哔哩哔哩账号');
+    }
+    final biliJct = extractCookieValue(cookie, 'bili_jct');
+    if (biliJct.isEmpty) {
+      return LiveSendDanmakuResult.needLogin(
+        message: '哔哩哔哩登录凭证缺少 bili_jct，请重新登录',
+      );
+    }
+
+    // 3. 组装表单与请求头并调用发送接口
+    final formData = <String, String>{
+      'roomid': roomId,
+      'msg': text,
+      'rnd': (DateTime.now().millisecondsSinceEpoch ~/ 1000).toString(),
+      'fontsize': '25',
+      'color': '16777215',
+      'mode': '1',
+      'bubble': '0',
+      'room_type': '0',
+      'jumpfrom': '0',
+      'statistics': '{"appId":100,"platform":5}',
+      'csrf': biliJct,
+      'csrf_token': biliJct,
+    };
+
+    try {
+      final headers = <String, String>{
+        ...await getHeader(),
+        'origin': 'https://live.bilibili.com',
+        'referer': 'https://live.bilibili.com/$roomId',
+      };
+      final response = await HttpClient.instance.postJson(
+        'https://api.live.bilibili.com/msg/send',
+        data: formData,
+        header: headers,
+        formUrlEncoded: true,
+      );
+
+      // 4. 解析服务端业务响应
+      return parseSendDanmakuResponse(response);
+    } on CoreError catch (e) {
+      // 5. 处理网络层 HTTP 状态错误（避免记录敏感凭证）
+      CoreLog.error(e);
+      if (e.statusCode == 429) {
+        return LiveSendDanmakuResult.rateLimited(
+          message: '请求过于频繁，请稍后再试',
+          errorCode: 429,
+          cooldownMs: 3000,
+        );
+      }
+      if (e.statusCode == 403) {
+        return LiveSendDanmakuResult.rejected(
+          message: '请求被平台拒绝，请检查账号或直播间限制',
+          errorCode: 403,
+        );
+      }
+      return LiveSendDanmakuResult.failed(
+        message: e.toString().isNotEmpty ? e.toString() : '弹幕发送失败，请稍后重试',
+        errorCode: e.statusCode != 0 ? e.statusCode : null,
+      );
+    } catch (e) {
+      CoreLog.error(e);
+      return LiveSendDanmakuResult.failed(message: '弹幕发送失败，请稍后重试');
+    }
   }
 }

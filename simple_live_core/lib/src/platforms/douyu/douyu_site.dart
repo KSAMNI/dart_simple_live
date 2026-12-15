@@ -6,6 +6,7 @@ import 'package:html_unescape/html_unescape.dart';
 import 'package:simple_live_core/simple_live_core.dart';
 import 'package:simple_live_core/src/common/http_client.dart';
 import 'package:simple_live_core/src/platforms/douyu/douyu_utils.dart';
+import 'package:simple_live_core/src/platforms/douyu/douyu_message_sender.dart';
 
 class DouyuSite implements LiveSite {
   @override
@@ -397,15 +398,21 @@ class DouyuSite implements LiveSite {
     } catch (e) {
       return;
     }
+
     if (map.containsKey('cookie')) {
-      _cookie = map['cookie'] as String;
+      final rawCookie = map['cookie']?.toString() ?? '';
+      _cookie = rawCookie.trim().isEmpty ? '' : rawCookie;
     }
     if (map.containsKey('dy_did')) {
-      _dy_did = map['dy_did'] as String;
-      DouyuUtils.setDyDid(_dy_did);
+      final rawDid = map['dy_did']?.toString() ?? '';
+      _dy_did = rawDid.trim().isEmpty ? '' : rawDid;
+      if (_dy_did.isNotEmpty) {
+        DouyuUtils.setDyDid(_dy_did);
+      }
     }
     if (map.containsKey('LTP0')) {
-      _ltp0 = map['LTP0'] as String;
+      final rawLtp0 = map['LTP0']?.toString() ?? '';
+      _ltp0 = rawLtp0.trim().isEmpty ? '' : rawLtp0;
     }
   }
 
@@ -512,6 +519,25 @@ class DouyuSite implements LiveSite {
         throw StateError('斗鱼暂时无法确认登录，请刷新重试');
     }
     return qrPollResult;
+  }
+
+  @override
+  bool get supportsSendDanmaku => true;
+
+  @override
+  int get maxDanmakuLength => 50;
+
+  @override
+  Future<LiveSendDanmakuResult> sendDanmaku({
+    required LiveRoomDetail detail,
+    required String message,
+  }) async {
+    return DouyuMessageSender.send(
+      roomId: detail.roomId,
+      message: message,
+      cookie: _cookie,
+      fallbackDid: _dy_did,
+    );
   }
 }
 

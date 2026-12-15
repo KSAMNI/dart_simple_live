@@ -166,6 +166,8 @@ class LiveRoomPage extends GetView<LiveRoomController> {
   /// 手机竖屏布局：紧凑顶栏 + 16:9 纯黑舞台 + 主播信息条 + 互动区 + 紧凑操作栏
   Widget buildPhoneUI(BuildContext context) {
     final cinema = context.cinema;
+    // 软键盘弹起时隐藏底部操作栏，避免小屏竖屏下叠加溢出
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
     return Scaffold(
       backgroundColor: cinema.canvas,
       appBar: AppBar(
@@ -201,7 +203,7 @@ class LiveRoomPage extends GetView<LiveRoomController> {
           ),
           buildUserProfile(context),
           Expanded(child: buildMessageArea(context)),
-          buildBottomActions(context),
+          if (!keyboardOpen) buildBottomActions(context),
         ],
       ),
     );
@@ -896,9 +898,12 @@ class LiveRoomPage extends GetView<LiveRoomController> {
             Expanded(
               child: TabBarView(
                 children: [
-                  Obx(
-                    () => Stack(
-                      children: [
+                  Column(
+                    children: [
+                      Expanded(
+                        child: Obx(
+                          () => Stack(
+                            children: [
                         ListView.separated(
                           controller: controller.scrollController,
                           separatorBuilder: (_, i) => Obx(
@@ -968,8 +973,12 @@ class LiveRoomPage extends GetView<LiveRoomController> {
                             ),
                           ),
                         ),
-                      ],
-                    ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      _buildDanmakuInputBar(context),
+                    ],
                   ),
                   buildSuperChats(),
                   buildFollowList(),
@@ -980,6 +989,192 @@ class LiveRoomPage extends GetView<LiveRoomController> {
           ],
         ),
       ),
+    );
+  }
+
+  /// 聊天区底部发弹幕输入栏（按平台支持与登录态切换展示，兼容 260px 最小侧栏宽度）
+  Widget _buildDanmakuInputBar(BuildContext context) {
+    final cinema = context.cinema;
+    final primary = Theme.of(context).colorScheme.primary;
+    final onPrimary = Theme.of(context).colorScheme.onPrimary;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: cinema.surface,
+        border: Border(
+          top: BorderSide(color: cinema.border, width: 1),
+        ),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      child: Obx(() {
+        // 同时监听站点切换、账号登录态、发送中与冷却倒计时
+        final site = controller.rxSite.value;
+        final supported = controller.supportsSendDanmaku;
+        final loggedIn = controller.isCurrentSiteLoggedIn;
+        final sending = controller.isSendingDanmaku.value;
+        final cooldown = controller.sendCooldownSeconds.value;
+
+        // 情况 1：当前平台暂不支持发弹幕
+        if (!supported) {
+          return SizedBox(
+            height: 34,
+            child: Center(
+              child: Text(
+                '${site.name}暂不支持发送弹幕',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12, color: cinema.textMuted),
+              ),
+            ),
+          );
+        }
+
+        // 情况 2：当前平台未登录，提供快捷登录入口
+        if (!loggedIn) {
+          return Material(
+            color: cinema.canvas.withValues(alpha: 0.65),
+            shape: RoundedRectangleBorder(
+              borderRadius: AppStyle.radius8,
+              side: BorderSide(color: cinema.border, width: 1),
+            ),
+            child: InkWell(
+              onTap: controller.openAccountLogin,
+              borderRadius: AppStyle.radius8,
+              child: SizedBox(
+                height: 36,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Remix.account_circle_line,
+                        size: 15,
+                        color: cinema.textMuted,
+                      ),
+                      AppStyle.hGap8,
+                      Expanded(
+                        child: Text(
+                          '登录${site.name}后发送弹幕',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: cinema.textSecondary,
+                          ),
+                        ),
+                      ),
+                      AppStyle.hGap8,
+                      Text(
+                        '去登录',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: primary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
+
+        // 情况 3：支持且已登录，渲染紧凑单行输入框与发送按钮
+        final disabled = sending || cooldown > 0;
+        return Row(
+          children: [
+            Expanded(
+              child: SizedBox(
+                height: 36,
+                child: TextField(
+                  controller: controller.danmakuTextController,
+                  focusNode: controller.danmakuFocusNode,
+                  maxLines: 1,
+                  maxLength: controller.maxDanmakuLength,
+                  textInputAction: TextInputAction.send,
+                  textAlignVertical: TextAlignVertical.center,
+                  readOnly: sending,
+                  // 仅通过 onSubmitted 发送，避免截获底层 Enter 影响中文输入法选词
+                  onSubmitted: (_) => controller.sendDanmaku(),
+                  style: TextStyle(fontSize: 13, color: cinema.textPrimary),
+                  decoration: InputDecoration(
+                    hintText: '发送弹幕...',
+                    hintStyle: TextStyle(fontSize: 12.5, color: cinema.textMuted),
+                    counterText: '',
+                    isDense: true,
+                    filled: true,
+                    fillColor: cinema.canvas.withValues(alpha: 0.7),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: AppStyle.radius8,
+                      borderSide: BorderSide(color: cinema.border, width: 1),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: AppStyle.radius8,
+                      borderSide: BorderSide(color: cinema.border, width: 1),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: AppStyle.radius8,
+                      borderSide: BorderSide(
+                        color: primary.withValues(alpha: 0.7),
+                        width: 1,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Material(
+              color: disabled ? cinema.surfaceElevated : primary,
+              shape: RoundedRectangleBorder(
+                borderRadius: AppStyle.radius8,
+                side: disabled
+                    ? BorderSide(color: cinema.border, width: 1)
+                    : BorderSide.none,
+              ),
+              child: InkWell(
+                onTap: disabled ? null : controller.sendDanmaku,
+                borderRadius: AppStyle.radius8,
+                child: SizedBox(
+                  width: 38,
+                  height: 36,
+                  child: Center(
+                    child: sending
+                        ? SizedBox(
+                            width: 15,
+                            height: 15,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: primary,
+                            ),
+                          )
+                        : cooldown > 0
+                            ? Text(
+                                '${cooldown}s',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: cinema.textMuted,
+                                  fontFeatures: AppStyle.tabularNums,
+                                ),
+                              )
+                            : Icon(
+                                Icons.send_rounded,
+                                size: 17,
+                                color: onPrimary,
+                              ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      }),
     );
   }
 

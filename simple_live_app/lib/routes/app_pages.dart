@@ -18,6 +18,8 @@ import 'package:simple_live_app/modules/mine/account/bilibili/web_login_controll
 import 'package:simple_live_app/modules/mine/account/bilibili/web_login_page.dart';
 import 'package:simple_live_app/modules/mine/account/qr_login/qr_login_controller.dart';
 import 'package:simple_live_app/modules/mine/account/qr_login/qr_login_page.dart';
+import 'package:simple_live_app/modules/mine/account/web_login/web_login_controller.dart';
+import 'package:simple_live_app/modules/mine/account/web_login/web_login_page.dart';
 import 'package:simple_live_app/modules/mine/history/history_controller.dart';
 import 'package:simple_live_app/modules/mine/history/history_page.dart';
 import 'package:simple_live_app/modules/mine/parse/parse_controller.dart';
@@ -173,6 +175,14 @@ class AppPages {
       page: () => const QRLoginPage(),
       bindings: [
         BindingsBuilder.put(() => QRLoginController()),
+      ],
+    ),
+    // 通用多平台 Web 登录
+    GetPage(
+      name: RoutePath.kAccountWebLogin,
+      page: () => const AccountWebLoginPage(),
+      bindings: [
+        BindingsBuilder.put(() => AccountWebLoginController()),
       ],
     ),
     // 数据同步

@@ -30,6 +30,11 @@ class AppNavigator {
     Get.toNamed(RoutePath.kAccountQRLogin, arguments: account);
   }
 
+  /// 跳转至通用多平台 Web 登录
+  static Future toAccountWebLogin({required Account account}) async {
+    return Get.toNamed(RoutePath.kAccountWebLogin, arguments: account);
+  }
+
   /// 跳转至哔哩哔哩网页登录
   static Future toBiliBiliWebLogin({required Account account}) async {
     Get.toNamed(RoutePath.kBiliBiliWebLogin, arguments: account);
