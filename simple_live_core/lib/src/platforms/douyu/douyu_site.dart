@@ -418,28 +418,76 @@ class DouyuSite implements LiveSite {
 
   @override
   Future<AccountInfo> getAccountInfo({required String credential}) async {
-    AccountInfo info = AccountInfo();
     final Map<String, dynamic> map;
     try {
       map = jsonDecode(credential) as Map<String, dynamic>;
-    } catch (e) {
-      return info;
+    } catch (_) {
+      return AccountInfo();
     }
-    // 先验证 再设置
-    String dy_did = map['dy_did'] ?? '';
-    String ltp0 = map['LTP0'] ?? '';
-    String cookie = map['cookie'] ?? '';
 
-    Map<String, dynamic> newCredential = await DouyuUtils.refreshCookie(did: dy_did, ltp0: ltp0, cookie: cookie);
-    var newCookie = newCredential['cookie'] ?? '';
-    setSiteAttrs(jsonEncode(newCredential));
-    return AccountInfo(
-      uid: DouyuUtils.pickCookie(newCookie, 'acf_uid'),
-      name: Uri.decodeComponent(DouyuUtils.pickCookie(newCookie, 'acf_nickname')),
-      avatar: '${Uri.decodeComponent(DouyuUtils.pickCookie(newCookie, 'acf_avatar'))}middle.jpg',
-      credential: jsonEncode(newCredential),
-      isValid: newCookie.isNotEmpty ? true : false,
+    // 步骤 1：按需刷新 Cookie，同时保留已有效的 WebView 登录态
+    final dyDid = map['dy_did']?.toString() ?? '';
+    final ltp0 = map['LTP0']?.toString() ?? '';
+    final cookie = map['cookie']?.toString() ?? '';
+    final newCredential = await DouyuUtils.refreshCookie(
+      did: dyDid,
+      ltp0: ltp0,
+      cookie: cookie,
     );
+
+    final newCookie = newCredential['cookie']?.toString() ?? '';
+    if (newCookie.isEmpty) {
+      return AccountInfo();
+    }
+
+    // 步骤 2：调用官方成员接口权威核对登录态并提取昵称与头像
+    final member = await DouyuUtils.fetchMemberInfo(newCookie);
+    if (member == null) {
+      return AccountInfo(isValid: false);
+    }
+
+    // 步骤 3：组装用户信息（接口字段优先，缺失时回退 Cookie 字段并防止拼接非法头像路径）
+    final memberUid = member['uid']?.trim() ?? '';
+    final uid = memberUid.isNotEmpty
+        ? memberUid
+        : DouyuUtils.pickCookie(newCookie, 'acf_uid');
+
+    final memberName = member['nickname']?.trim() ?? '';
+    final cookieName = _safeDecodeComponent(
+      DouyuUtils.pickCookie(newCookie, 'acf_nickname'),
+    );
+    final name = memberName.isNotEmpty
+        ? memberName
+        : (cookieName.isNotEmpty ? cookieName : '斗鱼用户');
+
+    final memberAvatar = member['avatar']?.trim() ?? '';
+    final rawAvatar = _safeDecodeComponent(
+      DouyuUtils.pickCookie(newCookie, 'acf_avatar'),
+    );
+    final avatar = memberAvatar.isNotEmpty
+        ? memberAvatar
+        : (rawAvatar.isNotEmpty ? '${rawAvatar}middle.jpg' : '');
+
+    // 步骤 4：回写最新凭证到站点内部状态并返回有效账号信息
+    final encodedCredential = jsonEncode(newCredential);
+    await setSiteAttrs(encodedCredential);
+    return AccountInfo(
+      uid: uid,
+      name: name,
+      avatar: avatar,
+      credential: encodedCredential,
+      isValid: true,
+    );
+  }
+
+  /// 安全解码 URL 编码文本，异常时返回原始去空白文本
+  String _safeDecodeComponent(String value) {
+    if (value.isEmpty) return '';
+    try {
+      return Uri.decodeComponent(value).trim();
+    } catch (_) {
+      return value.trim();
+    }
   }
 
   @override

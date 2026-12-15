@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:simple_live_core/simple_live_core.dart';
 import 'package:simple_live_core/src/platforms/douyu/douyu_message_sender.dart';
+import 'package:simple_live_core/src/platforms/douyu/douyu_utils.dart';
 import 'package:test/test.dart';
 
 /// 构造服务端下发二进制帧（packType 默认 690）用于解码器测试
@@ -443,6 +444,116 @@ void main() {
       );
       expect(res.status, LiveSendDanmakuStatus.needLogin);
       expect(res.message, '请先登录斗鱼账号');
+    });
+  });
+
+  group('DouyuUtils.parseMemberInfo 登录态解析', () {
+    test('有效登录态正确提取 uid、nickname 与 avatar', () {
+      final member = DouyuUtils.parseMemberInfo(<String, dynamic>{
+        'error': 0,
+        'msg': <String, dynamic>{
+          'uid': 12345678,
+          'info': <String, dynamic>{
+            'nickname': '斗鱼测试号',
+            'nn': '备用昵称',
+            'avatar': 'https://apic.douyucdn.cn/upload/avatar_big.jpg',
+            'avatar_mid': 'https://apic.douyucdn.cn/upload/avatar_mid.jpg',
+          },
+        },
+      });
+
+      expect(member, <String, String>{
+        'uid': '12345678',
+        'nickname': '斗鱼测试号',
+        'avatar': 'https://apic.douyucdn.cn/upload/avatar_big.jpg',
+      });
+    });
+
+    test('nickname 与 avatar 缺失时自动回退至 nn 与 avatar_mid', () {
+      final member = DouyuUtils.parseMemberInfo(<String, dynamic>{
+        'error': 0,
+        'msg': <String, dynamic>{
+          'uid': '98765',
+          'info': <String, dynamic>{
+            'nickname': '',
+            'nn': '回退昵称',
+            'avatar_mid': 'https://apic.douyucdn.cn/upload/fallback_mid.jpg',
+          },
+        },
+      });
+
+      expect(member, <String, String>{
+        'uid': '98765',
+        'nickname': '回退昵称',
+        'avatar': 'https://apic.douyucdn.cn/upload/fallback_mid.jpg',
+      });
+    });
+
+    test('匿名态 error=1 或异常 payload 返回 null', () {
+      // 匿名态返回 error 非 0
+      expect(
+        DouyuUtils.parseMemberInfo(<String, dynamic>{
+          'error': 1,
+          'msg': <String, dynamic>{'uid': 123},
+        }),
+        isNull,
+      );
+
+      // 非 Map 或缺少 msg
+      expect(DouyuUtils.parseMemberInfo(null), isNull);
+      expect(DouyuUtils.parseMemberInfo('invalid'), isNull);
+      expect(DouyuUtils.parseMemberInfo(<String, dynamic>{'error': 0}), isNull);
+
+      // uid 非正整数
+      expect(
+        DouyuUtils.parseMemberInfo(<String, dynamic>{
+          'error': 0,
+          'msg': <String, dynamic>{'uid': 0},
+        }),
+        isNull,
+      );
+      expect(
+        DouyuUtils.parseMemberInfo(<String, dynamic>{
+          'error': 0,
+          'msg': <String, dynamic>{'uid': -10},
+        }),
+        isNull,
+      );
+      expect(
+        DouyuUtils.parseMemberInfo(<String, dynamic>{
+          'error': 0,
+          'msg': <String, dynamic>{'uid': 'abc'},
+        }),
+        isNull,
+      );
+    });
+  });
+
+  group('DouyuUtils.mergeCookies Cookie 合并', () {
+    test('保留旧键、覆盖同名非空新键并忽略空片段与非法片段', () {
+      const base =
+          'dy_did=$validDid; acf_uid=100; acf_dmjwt_token=jwt_old; acf_username=old_user; ; invalid_part';
+      const override =
+          ' ; acf_uid=200; acf_dmjwt_token=; acf_auth=new_auth; =no_key;  ';
+
+      final merged = DouyuUtils.mergeCookies(base, override);
+
+      // 同名非空键被覆盖，空值不冲掉旧键，原有关键字段被完整保留
+      expect(
+        merged,
+        'dy_did=$validDid; acf_uid=200; acf_dmjwt_token=jwt_old; acf_username=old_user; acf_auth=new_auth',
+      );
+    });
+
+    test('任一侧为空串时安全返回另一侧的有效字段', () {
+      expect(
+        DouyuUtils.mergeCookies('', ' ; acf_uid=123; acf_stk=abc; '),
+        'acf_uid=123; acf_stk=abc',
+      );
+      expect(
+        DouyuUtils.mergeCookies('dy_did=$validDid; ', ''),
+        'dy_did=$validDid',
+      );
     });
   });
 }

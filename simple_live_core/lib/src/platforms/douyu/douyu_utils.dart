@@ -4,9 +4,7 @@ import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:simple_live_core/simple_live_core.dart';
-import 'package:simple_live_core/src/common/core_error.dart';
 import 'package:simple_live_core/src/common/http_client.dart';
-import 'package:simple_live_core/src/common/parse_cookie.dart';
 
 class DouyuUtils {
   // params
@@ -22,6 +20,9 @@ class DouyuUtils {
 
   // safe auth
   static final _apiDouyuPassport = 'https://passport.douyu.com/lapi/passport/iframe/safeAuth';
+
+  // 官方成员登录态接口
+  static const String _apiDouyuMemberInfo = 'https://www.douyu.com/lapi/member/api/getInfo';
 
   static final douyuOrigin = 'https://www.douyu.com';
 
@@ -56,24 +57,127 @@ class DouyuUtils {
     }
   }
 
-  static Future<Map<String, dynamic>> refreshCookie({String did = '', String ltp0 = '', String cookie = ''}) async {
-    setDyDid(did);
-    // expired-> refresh
-    bool cookieExpired = await _isCookieExpired(cookie);
-    bool validExpire = await _validateCookie(cookie);
-    if ((cookieExpired || validExpire) && ltp0.isNotEmpty) {
-      cookie = await getNewCookies(did: did, ltp0: ltp0, cookie: cookie);
+  /// 解析斗鱼官方成员接口返回数据，提取登录态关键字段
+  static Map<String, String>? parseMemberInfo(dynamic payload) {
+    if (payload is! Map || payload['error'] != 0 || payload['msg'] is! Map) {
+      return null;
     }
-    Map<String, dynamic> map = {
+
+    // 校验 uid 必须为正整数，防止匿名态或异常值被误判为已登录
+    final msg = payload['msg'] as Map;
+    final parsedUid = int.tryParse(msg['uid']?.toString().trim() ?? '');
+    if (parsedUid == null || parsedUid <= 0) {
+      return null;
+    }
+
+    // 从 msg.info 中提取昵称与头像，并做好字段回退
+    final info = msg['info'] is Map ? msg['info'] as Map : const <dynamic, dynamic>{};
+    final rawNickname = info['nickname']?.toString().trim() ?? '';
+    final nickname = rawNickname.isNotEmpty
+        ? rawNickname
+        : (info['nn']?.toString().trim() ?? '');
+
+    final rawAvatar = info['avatar']?.toString().trim() ?? '';
+    final avatar = rawAvatar.isNotEmpty
+        ? rawAvatar
+        : (info['avatar_mid']?.toString().trim() ?? '');
+
+    return <String, String>{
+      'uid': parsedUid.toString(),
+      'nickname': nickname,
+      'avatar': avatar,
+    };
+  }
+
+  /// 请求官方成员接口权威校验 Web 登录态
+  static Future<Map<String, String>?> fetchMemberInfo(String cookie) async {
+    if (cookie.trim().isEmpty) {
+      return null;
+    }
+
+    try {
+      // 使用 getText 再手动 jsonDecode，避免服务端返回非标准 Content-Type 导致解析失败
+      final header = requestHeader(cookie: cookie)
+        ..['accept'] = 'application/json, text/plain, */*';
+      final text = await HttpClient.instance.getText(
+        _apiDouyuMemberInfo,
+        queryParameters: <String, dynamic>{'client_type': '0'},
+        header: header,
+      );
+      return parseMemberInfo(jsonDecode(text));
+    } catch (e, s) {
+      CoreLog.e('Douyu fetch member info error: ${e.toString()}', s);
+      return null;
+    }
+  }
+
+  /// 合并两段 Cookie：保留 baseCookie 有效字段，并用 overrideCookie 中的非空同名键覆盖
+  static String mergeCookies(String baseCookie, String overrideCookie) {
+    final merged = <String, String>{};
+
+    // 解析单段 Cookie 并将非空键值对写入结果表
+    void apply(String raw) {
+      for (final part in raw.split(';')) {
+        final trimmed = part.trim();
+        if (trimmed.isEmpty) continue;
+
+        final idx = trimmed.indexOf('=');
+        if (idx <= 0) continue;
+
+        final key = trimmed.substring(0, idx).trim();
+        final value = trimmed.substring(idx + 1).trim();
+        if (key.isEmpty || value.isEmpty) continue;
+
+        merged[key] = value;
+      }
+    }
+
+    apply(baseCookie);
+    apply(overrideCookie);
+
+    return merged.entries.map((e) => '${e.key}=${e.value}').join('; ');
+  }
+
+  /// 刷新并保活斗鱼 Cookie，优先保留已通过官方校验的现有 Cookie
+  static Future<Map<String, dynamic>> refreshCookie({
+    String did = '',
+    String ltp0 = '',
+    String cookie = '',
+  }) async {
+    // 步骤 1：若未显式提供 did，尝试从 Cookie 中回退提取 dy_did / acf_did
+    if (did.isEmpty) {
+      did = pickCookie(cookie, 'dy_did');
+      if (did.isEmpty) {
+        did = pickCookie(cookie, 'acf_did');
+      }
+    }
+    setDyDid(did);
+
+    // 步骤 2：先用官方成员接口验证现有 Cookie，已有效则直接原样保留，避免被 safeAuth 覆盖
+    final currentMember = cookie.trim().isNotEmpty
+        ? await fetchMemberInfo(cookie)
+        : null;
+
+    // 步骤 3：仅当现有 Cookie 无效且存在 LTP0 时，才调用 safeAuth 刷新并与原 Cookie 合并
+    if (currentMember == null && ltp0.isNotEmpty) {
+      final refreshed = await getNewCookies(did: did, ltp0: ltp0, cookie: cookie);
+      cookie = refreshed.isNotEmpty ? mergeCookies(cookie, refreshed) : '';
+    }
+
+    return <String, dynamic>{
       'cookie': cookie,
       'dy_did': did,
       'LTP0': ltp0,
     };
-    return map;
   }
 
-  static Future<String> getNewCookies({String did = '', String ltp0 = '', String cookie = ''}) async {
-    // milliseconds not sec
+  /// 通过 passport safeAuth 接口使用 LTP0 换取新的会话 Cookie
+  static Future<String> getNewCookies({
+    String did = '',
+    String ltp0 = '',
+    String cookie = '',
+  }) async {
+    // 构造 safeAuth 所需的毫秒时间戳参数
     final t = DateTime.now().millisecondsSinceEpoch.toString();
     final query = <String, dynamic>{
       'client_id': '1',
@@ -81,79 +185,35 @@ class DouyuUtils {
       '_': t,
       'callback': 'axiosJsonpCallback',
     };
-    // douyu 有cookie会话残留绑定did需要重启，暂时写死did
+
+    // 仅在 did 非空时附带 dy_did，避免拼出空的 dy_did= 字段
+    final authCookie = did.isNotEmpty ? 'dy_did=$did; LTP0=$ltp0' : 'LTP0=$ltp0';
+
     try {
       final resp = await HttpClient.instance.getResponse(
         _apiDouyuPassport,
         queryParameters: query,
-        header: requestHeader(cookie: 'dy_did=$did;LTP0=$ltp0'),
+        header: requestHeader(cookie: authCookie),
       );
-      cookie = (resp.headers['set-cookie'] ?? const <String>[])
+
+      final refreshed = (resp.headers['set-cookie'] ?? const <String>[])
           .map((raw) => raw.split(';').first.trim())
           .where((s) => s.contains('='))
           .join('; ');
-      // check again
-      bool validAgain = await _validateCookie(cookie);
-      cookie = validAgain ? '' : cookie;
+
+      // 再次通过官方成员接口校验刷新后的 Cookie 是否有效
+      final isInvalid = await _validateCookie(refreshed);
+      return isInvalid ? '' : refreshed;
     } catch (e, s) {
       CoreLog.e('Douyu refresh cookie error: ${e.toString()}', s);
-      cookie = '';
+      return '';
     }
-    return cookie;
   }
 
-  // expired -> true
-  static Future<bool> _isCookieExpired(String cookie) async {
-    bool checkRes = false;
-    final jwt = _getJwtToken(cookie);
-    if (jwt == null) return true;
-    try {
-      var payload = decodeJwtPayload(jwt);
-      var exp = payload['exp'];
-      if (exp is! int) return true;
-      final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-      checkRes = nowSec >= exp;
-    } catch (_) {
-      checkRes = true;
-    }
-    return checkRes;
-  }
-
-  static String? _getJwtToken(String cookie) {
-    if (cookie.isNotEmpty) {
-      for (final pair in cookie.split(';')) {
-        final p = pair.trim();
-        if (p.startsWith('acf_jwt_token=')) {
-          return p.substring('acf_jwt_token='.length);
-        }
-      }
-    }
-    return null;
-  }
-
-  // expired -> true
+  /// 校验 Cookie 是否失效（无效/过期返回 true，有效返回 false）
   static Future<bool> _validateCookie(String cookie) async {
-    // acf_uid
-    String uid = pickCookie(cookie, 'acf_uid');
-    if (uid.isEmpty) {
-      return true;
-    }
-    // 6657 24小时轮播
-    var data = await sign('6657', cookie: cookie);
-    try {
-      var result = await HttpClient.instance.postJson(
-        "https://www.douyu.com/lapi/live/getH5PlayV1/6657",
-        data: data,
-        formUrlEncoded: true,
-        header: requestHeader(roomId: '6657', cookie: cookie),
-      );
-      CoreLog.i('douyu cookie is not expired.');
-    } on CoreError catch (e) {
-      if (e.statusCode == 401 || e.statusCode == 403) {
-        return true;
-      }
-    }
-    return false;
+    final member = await fetchMemberInfo(cookie);
+    return member == null;
   }
 
   static bool _encKeyCheck() {
