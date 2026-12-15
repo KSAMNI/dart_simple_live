@@ -6,7 +6,7 @@ import 'package:simple_live_app/app/controller/base_controller.dart';
 import 'package:simple_live_app/widgets/status/app_empty_widget.dart';
 import 'package:simple_live_app/widgets/status/app_error_widget.dart';
 import 'package:simple_live_app/widgets/status/app_loadding_widget.dart';
-import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
+import 'package:simple_live_app/widgets/row_major_masonry_grid_view.dart';
 import 'package:get/get.dart';
 
 class PageGridView extends StatelessWidget {
@@ -50,7 +50,8 @@ class PageGridView extends StatelessWidget {
             refreshOnStart: firstRefresh,
             onLoad: pageController.loadData,
             onRefresh: pageController.refreshData,
-            child: MasonryGridView.count(
+            // 使用左优先分列瀑布流：保证从左到右连续填充，同时保留自然错落感
+            child: RowMajorMasonryGridView.count(
               controller: pageController.scrollController,
               padding: padding,
               itemCount: pageController.list.length,
