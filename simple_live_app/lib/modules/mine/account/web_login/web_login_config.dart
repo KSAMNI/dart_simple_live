@@ -41,8 +41,8 @@ class WebLoginSiteConfig {
           siteId: Constant.kBiliBili,
           loginUrl: 'https://passport.bilibili.com/login',
           cookieUrls: [
-            'https://bilibili.com',
-            'https://live.bilibili.com',
+            'https://bilibili.com/',
+            'https://live.bilibili.com/',
           ],
           requiredCookies: ['SESSDATA', 'bili_jct'],
         );
@@ -52,9 +52,9 @@ class WebLoginSiteConfig {
           siteId: Constant.kHuya,
           loginUrl: 'https://www.huya.com/',
           cookieUrls: [
-            'https://www.huya.com',
-            'https://huya.com',
-            'https://l.huya.com',
+            'https://www.huya.com/',
+            'https://huya.com/',
+            'https://l.huya.com/',
           ],
           requiredCookies: ['udb_uid', 'udb_biztoken'],
           userAgent: desktopChromeUserAgent,
@@ -65,8 +65,9 @@ class WebLoginSiteConfig {
           siteId: Constant.kDouyin,
           loginUrl: 'https://live.douyin.com/',
           cookieUrls: [
-            'https://live.douyin.com',
-            'https://www.douyin.com',
+            'https://live.douyin.com/',
+            'https://www.douyin.com/',
+            'https://douyin.com/',
           ],
           anyOfCookies: ['sessionid', 'sessionid_ss'],
           userAgent: desktopChromeUserAgent,
@@ -77,11 +78,12 @@ class WebLoginSiteConfig {
           siteId: Constant.kDouyu,
           loginUrl: 'https://www.douyu.com/',
           cookieUrls: [
-            'https://www.douyu.com',
-            'https://passport.douyu.com',
+            'https://douyu.com/',
+            'https://www.douyu.com/',
+            'https://passport.douyu.com/',
           ],
           requiredCookies: ['acf_uid'],
-          anyOfCookies: ['acf_dmjwt_token', 'acf_auth_wl', 'acf_stk'],
+          anyOfCookies: ['acf_auth', 'acf_auth_wl', 'acf_dmjwt_token', 'acf_stk', 'acf_ltkid'],
           userAgent: desktopChromeUserAgent,
         );
 

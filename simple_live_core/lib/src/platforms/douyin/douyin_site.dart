@@ -5,9 +5,9 @@ import 'package:simple_live_core/simple_live_core.dart';
 import 'package:simple_live_core/src/common/convert_helper.dart';
 import 'package:simple_live_core/src/common/http_client.dart';
 import 'package:simple_live_core/src/platforms/douyin/douyin_utils.dart';
-import 'package:simple_live_core/src/platforms/douyin/model/douyin_user_info.dart';
-
+import 'douyin_message_sender.dart';
 import 'douyin_request_params.dart';
+import 'douyin_ticket_signer.dart';
 
 class DouyinSite implements LiveSite {
   @override
@@ -21,8 +21,16 @@ class DouyinSite implements LiveSite {
 
   bool hlsFirst = false;
 
-  //only search
+  // 登录 Cookie 与 Web 登录提取的弹幕发送签名凭证
   String _cookie = '';
+  DouyinSigningMaterial? _signingMaterial;
+  String _userAgent = '';
+
+  /// 是否已缓存有效的抖音发送签名凭证
+  bool get hasSigningMaterial => _signingMaterial != null;
+
+  /// 当前绑定的浏览器 User-Agent（未配置时为空串）
+  String get userAgent => _userAgent;
 
   // 自动获取的 ttwid 缓存（防止每次查询重复 HEAD 请求）
   String _cachedTtwid = '';
@@ -799,10 +807,40 @@ class DouyinSite implements LiveSite {
     } catch (e) {
       return;
     }
-    if (map.containsKey('cookie')) {
-      _updateDouyinCookie(map['cookie'] as String);
+
+    var cookieChanged = false;
+    var cookieCleared = false;
+
+    // 1. 更新 Cookie；清空登录态时同步清空签名凭证与 UA
+    if (map.containsKey('cookie') && map['cookie'] is String) {
+      final nextCookie = (map['cookie'] as String).trim();
+      cookieChanged = nextCookie != _cookie;
+      _updateDouyinCookie(nextCookie);
+      if (nextCookie.isEmpty) {
+        cookieCleared = true;
+        _signingMaterial = null;
+        _userAgent = '';
+      }
     }
-    if (map.containsKey('hlsFirst')) {
+
+    // 2. 更新发送签名材料；若仅更换 Cookie 而未携带新签名，则清除旧凭证防止错配
+    if (!cookieCleared) {
+      final hasSigningFields = map.containsKey('ticket') ||
+          map.containsKey('privateKeyPem') ||
+          map.containsKey('private_key');
+      if (hasSigningFields) {
+        _signingMaterial = DouyinSigningMaterial.fromMap(map);
+      } else if (cookieChanged) {
+        _signingMaterial = null;
+      }
+
+      if (map.containsKey('userAgent') && map['userAgent'] is String) {
+        _userAgent = (map['userAgent'] as String).trim();
+      }
+    }
+
+    // 3. 更新播放线路偏好
+    if (map.containsKey('hlsFirst') && map['hlsFirst'] is bool) {
       hlsFirst = map['hlsFirst'] as bool;
     }
   }
@@ -816,11 +854,14 @@ class DouyinSite implements LiveSite {
     } catch (e) {
       return info;
     }
-    var cookie = map['cookie'] as String;
+
+    final cookie = (map['cookie'] as String?)?.trim() ?? '';
     if (cookie.isEmpty) {
       return info;
     }
+
     try {
+      final ua = DouyinMessageSender.normalizeUserAgent(map['userAgent'] as String?);
       final url = "https://live.douyin.com/webcast/user/me/";
       final result = await HttpClient.instance.getJson(
         url,
@@ -828,20 +869,48 @@ class DouyinSite implements LiveSite {
           "aid": DouyinRequestParams.aidValue,
         },
         header: {
-          "user-agent": DouyinRequestParams.kDefaultUserAgent,
+          "user-agent": ua,
           'accept': 'application/json, text/plain, */*',
           'accept-language': 'zh-CN,zh;q=0.9,en;q=0.8',
           "Cookie": cookie,
         },
       );
       if (result is Map<String, dynamic>) {
-        final data = result["data"];
+        // 严格校验业务状态码与登录身份，过滤 status_code=20003 及游客态
+        if (result['status_code'] != 0) {
+          return info;
+        }
+        final data = result['data'];
         if (data is Map<String, dynamic>) {
-          var model = DouyinUserInfoModel.fromJson(data);
+          if (data['is_login'] == false ||
+              data['isLogin'] == false ||
+              data['is_guest'] == true ||
+              data['is_anonymous'] == true ||
+              data['authenticated'] == false) {
+            return info;
+          }
+          final idStr = data['id_str']?.toString().trim() ?? '';
+          final parsedId = BigInt.tryParse(idStr);
+          final isValidUid = RegExp(r'^[1-9]\d{0,19}$').hasMatch(idStr) &&
+              parsedId != null &&
+              parsedId > BigInt.zero;
+          if (!isValidUid) {
+            return info;
+          }
+
+          final avatarList = (data['avatar_thumb'] is Map)
+              ? (data['avatar_thumb']['url_list'] as List?)
+              : null;
+          final avatar = (avatarList != null && avatarList.isNotEmpty)
+              ? avatarList.first.toString()
+              : '';
+          final nickname = data['nickname']?.toString() ?? '';
+
+          // 原样保留 credential，确保其中的签名凭证字段不丢失
           info = info.copyWith(
-            name: model.nickname,
-            uid: model.id,
-            avatar: model.avatar,
+            name: nickname,
+            uid: idStr,
+            avatar: avatar,
             credential: credential,
             isValid: true,
           );
@@ -866,7 +935,7 @@ class DouyinSite implements LiveSite {
   }
 
   @override
-  bool get supportsSendDanmaku => false;
+  bool get supportsSendDanmaku => true;
 
   @override
   int get maxDanmakuLength => 50;
@@ -876,8 +945,26 @@ class DouyinSite implements LiveSite {
     required LiveRoomDetail detail,
     required String message,
   }) {
-    return Future.value(
-      LiveSendDanmakuResult.unsupported(message: '抖音直播暂不支持发送弹幕'),
+    // 从弹幕参数中提取 19 位一次性 roomId 与固定 webRid，缺失时按长度回退
+    String roomId = '';
+    String webRid = detail.roomId.trim();
+    final danmakuData = detail.danmakuData;
+    if (danmakuData is DouyinDanmakuArgs) {
+      roomId = danmakuData.roomId.trim();
+      if (danmakuData.webRid.trim().isNotEmpty) {
+        webRid = danmakuData.webRid.trim();
+      }
+    } else if (webRid.length > 16) {
+      roomId = webRid;
+    }
+
+    return DouyinMessageSender.send(
+      roomId: roomId,
+      webRid: webRid,
+      message: message,
+      cookie: _cookie,
+      signingMaterial: _signingMaterial,
+      userAgent: _userAgent.isNotEmpty ? _userAgent : _signingMaterial?.userAgent,
     );
   }
 }

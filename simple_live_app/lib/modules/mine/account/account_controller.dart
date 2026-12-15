@@ -88,13 +88,18 @@ class AccountController extends GetxController {
       case Constant.kDouyu:
         return 'dy_did=...; acf_uid=...; acf_stk=...';
       case Constant.kDouyin:
-        return 'sessionid=...; sessionid_ss=...';
+        return 'sessionid=...; sessionid_ss=...（发弹幕请优先使用 Web 登录以自动获取签名凭证）';
       default:
         return '请输入完整 Cookie';
     }
   }
 
   void doLogin() async {
+    // 抖音发弹幕需要签名凭证，手动 Cookie 登录时提示优先使用 Web 登录
+    if (site.id == Constant.kDouyin) {
+      SmartDialog.showToast('发弹幕请优先使用 Web 登录以自动获取签名凭证');
+    }
+
     final params = await Utils.showEditTextsDialog(
       [
         TextEditItem(

@@ -47,9 +47,18 @@ class AccountWebLoginPage extends GetView<AccountWebLoginController> {
                 userAgent: controller.config.userAgent,
                 javaScriptEnabled: true,
                 domStorageEnabled: true,
+                javaScriptCanOpenWindowsAutomatically: true,
+                supportMultipleWindows: true,
               ),
               onWebViewCreated: controller.onWebViewCreated,
               onLoadStop: controller.onLoadStop,
+              onCreateWindow: (webController, createWindowAction) async {
+                // 将登录弹窗新窗口转为当前 WebView 加载，避免被静默拦截
+                if (createWindowAction.request.url != null) {
+                  await webController.loadUrl(urlRequest: createWindowAction.request);
+                }
+                return false;
+              },
             ),
           ),
         ],
