@@ -39,6 +39,13 @@ class TwitchSite implements LiveSite {
         'referer': '$baseUrl/',
       };
 
+  Map<String, String> _buildRequestHeaders() {
+    return {
+      ...headers,
+      'device-id': getDeviceId(),
+    };
+  }
+
   void getRequestHeaders() {
     headers['device-id'] = getDeviceId();
     // no token
@@ -86,9 +93,97 @@ class TwitchSite implements LiveSite {
 
   @override
   Future<bool> getLiveStatus({required String roomId}) async {
-    var detail = await getRoomDetail(roomId: roomId);
-    var status = detail.status;
+    var status = await getRoomStatus(roomId: roomId);
+    return status.status;
+  }
+
+  @override
+  bool get supportsBatchRoomStatus => true;
+
+  @override
+  Future<LiveRoomStatus> getRoomStatus({
+    required String roomId,
+    Duration? timeout,
+  }) async {
+    final result = await getRoomsStatus(roomIds: [roomId], timeout: timeout);
+    final status = result[roomId];
+    if (status == null) {
+      throw Exception('Could not find Twitch user: $roomId');
+    }
     return status;
+  }
+
+  @override
+  Future<Map<String, LiveRoomStatus>> getRoomsStatus({
+    required List<String> roomIds,
+    Duration? timeout,
+  }) async {
+    if (roomIds.isEmpty) {
+      return <String, LiveRoomStatus>{};
+    }
+    final queries = roomIds
+        .map(
+          (roomId) => buildPersistedRequest(
+            "StreamMetadata",
+            "b57f9b910f8cd1a4659d894fe7550ccc81ec9052c01e438b290fd66a040b9b93",
+            {
+              "channelLogin": roomId,
+              "includeIsDJ": true,
+            },
+          ),
+        )
+        .toList();
+    final requestQuery = "[${queries.join(',')}]";
+    final response = await HttpClient.instance.postJson(
+      gplApiUrl,
+      header: _buildRequestHeaders(),
+      data: requestQuery,
+      timeout: timeout,
+    );
+    return parseBatchStreamMetadata(response, roomIds);
+  }
+
+  /// 解析 Twitch StreamMetadata 批量 GraphQL 响应
+  static Map<String, LiveRoomStatus> parseBatchStreamMetadata(
+    dynamic response,
+    List<String> roomIds,
+  ) {
+    final matched = <String, LiveRoomStatus>{};
+    if (response is! List) {
+      return matched;
+    }
+    final count = min(response.length, roomIds.length);
+    for (var i = 0; i < count; i++) {
+      final item = response[i];
+      if (item is! Map) {
+        continue;
+      }
+      try {
+        final parsed = TwitchResponse.fromJson(Map<String, dynamic>.from(item));
+        final user = parsed.data.user;
+        if (user == null) {
+          continue;
+        }
+        final bool online = switch (user.stream) {
+          Stream stream when stream.streamType == 'live' => true,
+          _ => false,
+        };
+        final roomId = roomIds[i];
+        matched[roomId] = LiveRoomStatus(
+          roomId: roomId,
+          realRoomId: roomId,
+          status: online,
+          title: user.lastBroadcast?.title ?? "",
+          cover: online ? user.profileImageUrl : "",
+          online: online ? (user.stream?.viewersCount ?? 0) : 0,
+          categoryId: user.stream?.game?.id,
+          categoryName: user.stream?.game?.name,
+        );
+      } catch (e) {
+        CoreLog.error('Parse Twitch batch status failed for ${roomIds[i]}: $e');
+      }
+    }
+    return matched;
   }
 
   @override
@@ -270,10 +365,9 @@ class TwitchSite implements LiveSite {
     ];
     String requestQuery = "[${queries.map((q) => q.toString()).join(',')}]";
     CoreLog.i("twitch-queries:$requestQuery");
-    getRequestHeaders();
     var response = await HttpClient.instance.postJson(
       gplApiUrl,
-      header: headers,
+      header: _buildRequestHeaders(),
       data: requestQuery,
     );
     CoreLog.d("twitch-response:$response");

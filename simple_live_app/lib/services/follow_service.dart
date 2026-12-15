@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:collection/collection.dart';
 import 'package:file_picker/file_picker.dart';
@@ -65,16 +66,24 @@ class FollowService extends GetxService {
   var updating = false.obs;
 
   Timer? updateTimer;
+  Timer? _progressiveSortTimer;
+  Future<void>? _refreshingFuture;
+
+  final Random _random = Random();
+
+  /// 每个关注项最近一次成功获取状态的时间（用于非强制刷新冷却）
+  final Map<String, DateTime> _lastSuccessCheckedAt = {};
+
+  static const Duration _statusRequestTimeout = Duration(seconds: 8);
+  static const Duration _progressiveSortInterval = Duration(milliseconds: 400);
+  static const Duration _checkCooldown = Duration(seconds: 30);
 
   int _totalToUpdate = 0;
 
   int _refreshCycle = 0;
 
-  bool _snap = false;
-
   /// 正在执行自动归类（防止 setFollowTag -> addFollow -> applyAutoTag 递归）
   bool _autoTagging = false;
-
   @override
   Future<void> onInit() async {
     subscription = EventBus.instance.listen(Constant.kUpdateFollow, (data) {
@@ -333,8 +342,8 @@ class FollowService extends GetxService {
         Duration(minutes: AppSettingsController.instance.autoUpdateFollowDuration.value),
         (timer) {
           CoreLog.i("Update Follow Timer - Cycle: $_refreshCycle");
-          loadData(updateStatus: true, cycle: _refreshCycle);
-          _refreshCycle = (_refreshCycle + 1) % 2; // 2-cycle rotation
+          loadData(updateStatus: true, cycle: _refreshCycle, force: false);
+          _refreshCycle = (_refreshCycle + 1) % 3; // 3-cycle rotation: Top 20% / Top 80% / All
         },
       );
     } else {
@@ -356,7 +365,8 @@ class FollowService extends GetxService {
     }
     var followSnapshot = AppSettingsController.instance.followSnapshot;
     bool followSnapshotEnable = AppSettingsController.instance.followSnapshotEnable.value;
-    // whether to recover snapshot depends on expireAt
+    bool recoveredFromSnapshot = false;
+    // SWR: 有效快照立即恢复用于秒开展示，不再跳过后续后台静默刷新
     if (followSnapshot != null &&
         followSnapshot.expireAt > DateTime.now().microsecondsSinceEpoch &&
         followSnapshotEnable) {
@@ -367,15 +377,18 @@ class FollowService extends GetxService {
           item.applySnapshot(resItem);
         }
       }
-      _snap = true;
-      Log.i("FollowService: follow-snapshot has recovered, expireAt: ${followSnapshot.expireAt}");
+      recoveredFromSnapshot = true;
+      Log.i("FollowService: follow-snapshot has recovered (SWR), expireAt: ${followSnapshot.expireAt}");
     }
     followList.assignAll(list);
-    if (_snap) {
+    if (recoveredFromSnapshot) {
       liveListSort();
     }
     _buildDormantList();
     getAllTagList();
+    if (recoveredFromSnapshot) {
+      _updatedListController.add(0);
+    }
   }
 
   /// 构建休眠用户列表
@@ -403,47 +416,78 @@ class FollowService extends GetxService {
     }
   }
 
-  Future<void> loadData({bool updateStatus = true, int? cycle}) async {
-    // snapshot 恢复跳过第一次状态更新
-    if (_snap) {
-      _snap = false;
+  /// 进房获取房间详情成功后，同步刷新对应关注项的内存状态与冷却时间
+  void syncRoomDetailStatus(String siteId, String roomId, LiveRoomDetail detail) {
+    final id = "${siteId}_$roomId";
+    final follow = followList.firstWhereOrNull((u) => u.id == id) ??
+        followList.firstWhereOrNull((u) => u.siteId == siteId && u.roomId == detail.roomId);
+    if (follow == null) {
       return;
     }
-    if (updateStatus) {
-      startUpdateStatus(cycle: cycle);
-    } else {
+    final status = LiveRoomStatus.fromDetail(detail, requestedRoomId: follow.roomId);
+    final dirty = <FollowUser>{};
+    _applyRoomStatus(follow, status, dirty);
+    if (dirty.isNotEmpty) {
+      DBService.instance.addFollow(follow);
+      applyAutoTag(follow);
+    }
+    filterData();
+  }
+
+  Future<void> loadData({
+    bool updateStatus = true,
+    int? cycle,
+    List<FollowUser>? targetUsers,
+    bool force = true,
+  }) async {
+    if (!updateStatus) {
       _updatedListController.add(0);
+      return;
+    }
+    if (_refreshingFuture != null) {
+      await _refreshingFuture;
+      return;
+    }
+    final future = _startUpdateStatus(
+      cycle: cycle,
+      targetUsers: targetUsers,
+      force: force,
+    );
+    _refreshingFuture = future;
+    try {
+      await future;
+    } finally {
+      if (identical(_refreshingFuture, future)) {
+        _refreshingFuture = null;
+      }
     }
   }
 
-  void multiRoundPriority() {
+  /// 生成优先级排序副本（不原地修改 followList，避免破坏用户展示顺序）
+  List<FollowUser> _buildPriorityOrderedList(List<FollowUser> source) {
     final historyList = DBService.instance.getHistories();
     final Map<String, int> historyRankMap = {for (var i = 0; i < historyList.length; i++) historyList[i].id: i};
     final int maxRank = historyList.isNotEmpty ? historyList.length : 1;
 
-    Duration maxDuration = const Duration();
-    for (var user in followList) {
-      final duration = Duration(seconds: user.watchDurationSec);
-      if (duration > maxDuration) {
-        maxDuration = duration;
+    int maxDurationSec = 1;
+    for (var user in source) {
+      if (user.watchDurationSec > maxDurationSec) {
+        maxDurationSec = user.watchDurationSec;
       }
     }
-    final double maxDurationInSeconds = maxDuration.inSeconds > 0 ? maxDuration.inSeconds.toDouble() : 1.0;
+    final double maxDurationInSeconds = maxDurationSec.toDouble();
 
     // 休眠用户 ID 集合
     final dormantIds = dormantFollowList.map((u) => u.id).toSet();
+    final ordered = List<FollowUser>.from(source);
 
-    // 简单线性加权组合算法，目前认定观看时长和最近观看时间权重一致
-    // 如果用户历史行为序列非常长：可替换为时间衰减 + 观看时长加权
-    followList.sort((a, b) {
-      // 静态权重
+    // 简单线性加权组合算法：观看时长与最近观看权重一致，在线降权、离线增权、休眠置零
+    ordered.sort((a, b) {
       const double wDuration = 0.5;
       const double wRecency = 0.5;
-      // 在线降权，离线增权
       const double wOnline = 0.3;
       const double wOffline = 1 - wOnline;
 
-      // 动态权重
       double normDurationA = a.watchDurationSec.toDouble() / maxDurationInSeconds;
       int rankA = historyRankMap[a.id] ?? maxRank;
       double normRecencyA = (maxRank - rankA).toDouble() / maxRank;
@@ -462,35 +506,101 @@ class FollowService extends GetxService {
 
       return scoreB.compareTo(scoreA);
     });
+    return ordered;
   }
 
-  void startUpdateStatus({int? cycle}) async {
-    List<FollowUser> usersToUpdate;
-    final totalUsers = followList.length;
-    final douyinCount = followList.where((x) => x.siteId == 'douyin').length;
+  _PlatformFetchPolicy _policyForSite(String siteId, int userMaxConcurrency) {
+    final maxCap = userMaxConcurrency.clamp(1, 12);
+    switch (siteId) {
+      case Constant.kBiliBili:
+        return _PlatformFetchPolicy(
+          batchSize: 30,
+          batchConcurrency: min(maxCap, 2),
+          singleConcurrency: min(maxCap, 4),
+        );
+      case Constant.kTwitch:
+        return _PlatformFetchPolicy(
+          batchSize: 10,
+          batchConcurrency: min(maxCap, 2),
+          singleConcurrency: min(maxCap, 3),
+        );
+      case Constant.kDouyu:
+        return _PlatformFetchPolicy(
+          singleConcurrency: min(maxCap, 5),
+        );
+      case Constant.kHuya:
+        return _PlatformFetchPolicy(
+          singleConcurrency: min(maxCap, 4),
+        );
+      case Constant.kDouyin:
+        return _PlatformFetchPolicy(
+          singleConcurrency: min(maxCap, 2),
+          jitterMinMs: 150,
+          jitterMaxMs: 350,
+        );
+      default:
+        return _PlatformFetchPolicy(
+          singleConcurrency: min(maxCap, 4),
+        );
+    }
+  }
 
-    //tips: 噪音用户画像（高风险平台：90%; 多次手刷; 单高关注数>50; 频繁切直播间; 不登录反复高危操作; 移动宽带用户; 反复关注取消; 多ip切换; 特殊地区风控; 多端在线请求; 黑号）
-    if (cycle != null && (totalUsers > 100 || douyinCount > 50)) {
-      // 简单28
-      final topNCount = (totalUsers * 0.2).round(); // Top 20%
-      final bottomNCount = (totalUsers * 0.2).round(); // Bottom 20%
-      final middlePartEndIndex = totalUsers - bottomNCount;
-      multiRoundPriority();
-      final topNUsers = followList.sublist(0, topNCount);
-      final middleUsers = followList.sublist(topNCount, middlePartEndIndex);
-      if (cycle == 0) {
-        usersToUpdate = topNUsers;
-        CoreLog.i("Update Follow: Cycle 0, updating top ${usersToUpdate.length}/$totalUsers users.");
-      } else {
-        usersToUpdate = [...topNUsers, ...middleUsers];
-        CoreLog.i("Update Follow: Cycle 1, updating top+middle ${usersToUpdate.length}/$totalUsers users.");
-      }
+  void _scheduleProgressiveSort() {
+    if (_progressiveSortTimer?.isActive ?? false) {
+      return;
+    }
+    _progressiveSortTimer = Timer(_progressiveSortInterval, () {
+      filterData();
+    });
+  }
+
+  Future<void> _startUpdateStatus({
+    int? cycle,
+    List<FollowUser>? targetUsers,
+    bool force = true,
+  }) async {
+    List<FollowUser> candidates;
+    if (targetUsers != null) {
+      candidates = List<FollowUser>.from(targetUsers);
     } else {
-      usersToUpdate = List.from(followList);
-      if (cycle != null) {
-        CoreLog.i("Update Follow: List <= 100, updating all ${usersToUpdate.length} users.");
+      final totalUsers = followList.length;
+      final douyinCount = followList.where((x) => x.siteId == Constant.kDouyin).length;
+
+      // 大规模关注列表在定时刷新时采用 3 轮梯度更新：Top 20% -> Top 80% -> 全量 100%
+      if (cycle != null && (totalUsers > 100 || douyinCount > 50)) {
+        final ordered = _buildPriorityOrderedList(followList);
+        final topNCount = (totalUsers * 0.2).round().clamp(1, totalUsers);
+        final bottomNCount = (totalUsers * 0.2).round();
+        final middlePartEndIndex = (totalUsers - bottomNCount).clamp(topNCount, totalUsers);
+        if (cycle == 0) {
+          candidates = ordered.sublist(0, topNCount);
+          CoreLog.i("Update Follow: Cycle 0, updating top ${candidates.length}/$totalUsers users.");
+        } else if (cycle == 1) {
+          candidates = ordered.sublist(0, middlePartEndIndex);
+          CoreLog.i("Update Follow: Cycle 1, updating top+middle ${candidates.length}/$totalUsers users.");
+        } else {
+          candidates = ordered;
+          CoreLog.i("Update Follow: Cycle 2, updating all ${candidates.length}/$totalUsers users.");
+        }
+      } else {
+        candidates = List<FollowUser>.from(followList);
+        if (cycle != null) {
+          CoreLog.i("Update Follow: List <= 100, updating all ${candidates.length} users.");
+        }
       }
     }
+
+    // 非强制刷新跳过 30 秒内刚成功查过的关注项
+    final now = DateTime.now();
+    final usersToUpdate = force
+        ? candidates
+        : candidates.where((u) {
+            if (u.liveStatus.value <= 0) {
+              return true;
+            }
+            final last = _lastSuccessCheckedAt[u.id];
+            return last == null || now.difference(last) >= _checkCooldown;
+          }).toList();
     _totalToUpdate = usersToUpdate.length;
     updatedCount = 0;
     updating.value = true;
@@ -501,76 +611,199 @@ class FollowService extends GetxService {
       return;
     }
 
-    var threadCount = AppSettingsController.instance.updateFollowThreadCount.value;
-
-    var pool = Pool(threadCount);
-    var tasks = <Future>[];
-
-    for (var user in usersToUpdate) {
-      tasks.add(pool.withResource(() => updateLiveInformation(user)));
-    }
-    await Future.wait(tasks);
-    await pool.close();
-    // 已取得分类的关注项，顺手续上自动归类
-    await applyAutoTags();
-
-    // 增量检查：自动解冻 lastWatchTime >= cutoff 的用户
-    final threshold = AppSettingsController.instance.dormancyThreshold.value;
-    if (threshold > 0 && dormantFollowList.isNotEmpty) {
-      final cutoff = DateTime.now().subtract(Duration(days: threshold)).millisecondsSinceEpoch ~/ 1000;
-      dormantFollowList.removeWhere((u) => u.lastWatchTime != null && u.lastWatchTime! >= cutoff);
-    }
-
-    // frequency of snapshot-saving and expireAt calculation depend on user-setting: auto-update
-    final minutes = AppSettingsController.instance.autoUpdateFollowDuration.value;
-    final expireAt = DateTime.now().add(Duration(minutes: minutes)).microsecondsSinceEpoch;
-    AppSettingsController.instance.setFollowSnapshot(
-      FollowSnapshot(
-        expireAt: expireAt,
-        followSnapshotItems: followList.map((e) => e.toSnapshot()).toList(),
-      ),
-    );
-    Log.i("FollowService: follow-snapshot has saved, time: ${DateTime.now()}");
-  }
-
-  Future updateLiveInformation(FollowUser item) async {
-    try {
-      var site = Sites.allSites[item.siteId]!;
-      LiveRoomDetail detail = await site.liveSite.getRoomDetail(roomId: item.roomId);
-      item.liveStatus.value = detail.status ? 2 : 1;
-      item.cover.value = detail.status ? detail.cover : "";
-      item.title.value = detail.title;
-      item.online.value = detail.online;
-      // 同步平台分类（用于标签自动归类）
-      await _syncFollowCategory(item, detail);
-    } catch (e) {
-      Log.logPrint(e);
-    } finally {
-      await _lock.synchronized(() {
-        updatedCount++;
-      });
-      if (updatedCount >= _totalToUpdate) {
-        filterData();
-        updating.value = false;
+    // 重试上次获取失败的项时，先重置为读取中状态
+    for (final user in usersToUpdate) {
+      if (user.liveStatus.value == -1) {
+        user.liveStatus.value = 0;
       }
     }
+
+    final userMaxConcurrency = AppSettingsController.instance.updateFollowThreadCount.value;
+    final dirtyFollows = <FollowUser>{};
+
+    // 按平台分组，各平台完全并行、独立限流（互不阻塞）
+    final groupedBySite = <String, List<FollowUser>>{};
+    for (final user in usersToUpdate) {
+      if (!Sites.allSites.containsKey(user.siteId)) {
+        await _incrementUpdatedCount();
+        continue;
+      }
+      groupedBySite.putIfAbsent(user.siteId, () => <FollowUser>[]).add(user);
+    }
+
+    try {
+      await Future.wait(
+        groupedBySite.entries.map(
+          (entry) => _updateSiteUsers(
+            siteId: entry.key,
+            siteUsers: entry.value,
+            policy: _policyForSite(entry.key, userMaxConcurrency),
+            dirtyFollows: dirtyFollows,
+          ),
+        ),
+      );
+
+      // 刷新结束后统一批量写库，再执行一次自动归类
+      if (dirtyFollows.isNotEmpty) {
+        await DBService.instance.followBox.putAll({
+          for (final item in dirtyFollows) item.id: item,
+        });
+      }
+      await applyAutoTags();
+
+      // 增量检查：自动解冻 lastWatchTime >= cutoff 的用户
+      final threshold = AppSettingsController.instance.dormancyThreshold.value;
+      if (threshold > 0 && dormantFollowList.isNotEmpty) {
+        final cutoff = DateTime.now().subtract(Duration(days: threshold)).millisecondsSinceEpoch ~/ 1000;
+        dormantFollowList.removeWhere((u) => u.lastWatchTime != null && u.lastWatchTime! >= cutoff);
+      }
+
+      // 保存状态快照
+      final minutes = AppSettingsController.instance.autoUpdateFollowDuration.value;
+      final expireAt = DateTime.now().add(Duration(minutes: minutes)).microsecondsSinceEpoch;
+      await AppSettingsController.instance.setFollowSnapshot(
+        FollowSnapshot(
+          expireAt: expireAt,
+          followSnapshotItems: followList.map((e) => e.toSnapshot()).toList(),
+        ),
+      );
+      Log.i("FollowService: follow-snapshot has saved, time: ${DateTime.now()}");
+    } finally {
+      _progressiveSortTimer?.cancel();
+      _progressiveSortTimer = null;
+      filterData();
+      updating.value = false;
+    }
   }
 
-  /// 同步关注项的平台分类（数据来自直播间详情，零额外请求）
-  Future<void> _syncFollowCategory(FollowUser item, LiveRoomDetail detail) async {
-    final categoryId = detail.categoryId ?? "";
-    final categoryName = detail.categoryName ?? "";
-    if (categoryId.isEmpty) {
+  Future<void> _updateSiteUsers({
+    required String siteId,
+    required List<FollowUser> siteUsers,
+    required _PlatformFetchPolicy policy,
+    required Set<FollowUser> dirtyFollows,
+  }) async {
+    final site = Sites.allSites[siteId];
+    if (site == null || siteUsers.isEmpty) {
       return;
     }
-    if (item.categoryId == categoryId && item.categoryName == categoryName) {
+    final fallbackUsers = <FollowUser>[];
+
+    // 阶段1：支持批量查询的平台优先按分片并发批量查询
+    if (site.liveSite.supportsBatchRoomStatus && policy.batchSize > 0) {
+      final chunks = <List<FollowUser>>[];
+      for (var i = 0; i < siteUsers.length; i += policy.batchSize) {
+        final end = min(i + policy.batchSize, siteUsers.length);
+        chunks.add(siteUsers.sublist(i, end));
+      }
+      final batchPool = Pool(policy.batchConcurrency);
+      try {
+        await Future.wait(
+          chunks.map(
+            (chunk) => batchPool.withResource(() async {
+              try {
+                final roomIds = chunk.map((u) => u.roomId).toSet().toList();
+                final resultMap = await site.liveSite.getRoomsStatus(
+                  roomIds: roomIds,
+                  timeout: _statusRequestTimeout,
+                );
+                var hitCount = 0;
+                for (final user in chunk) {
+                  final status = resultMap[user.roomId];
+                  if (status != null) {
+                    _applyRoomStatus(user, status, dirtyFollows);
+                    hitCount++;
+                  } else {
+                    fallbackUsers.add(user);
+                  }
+                }
+                if (hitCount > 0) {
+                  await _incrementUpdatedCount(delta: hitCount);
+                  _scheduleProgressiveSort();
+                }
+              } catch (e) {
+                Log.logPrint(e);
+                fallbackUsers.addAll(chunk);
+              }
+            }),
+          ),
+        );
+      } finally {
+        await batchPool.close();
+      }
+    } else {
+      fallbackUsers.addAll(siteUsers);
+    }
+
+    if (fallbackUsers.isEmpty) {
       return;
     }
-    item.categoryId = categoryId;
-    item.categoryName = categoryName;
-    await DBService.instance.addFollow(item);
-    // 老数据补齐：已关注但还没归类、也没手动设置过标签的，顺手归类
-    await applyAutoTag(item);
+
+    // 阶段2：单房间轻量查询（独立平台并发池 + 可选风控抖动）
+    final singlePool = Pool(policy.singleConcurrency);
+    try {
+      await Future.wait(
+        fallbackUsers.map(
+          (user) => singlePool.withResource(() async {
+            try {
+              final status = await site.liveSite.getRoomStatus(
+                roomId: user.roomId,
+                timeout: _statusRequestTimeout,
+              );
+              _applyRoomStatus(user, status, dirtyFollows);
+            } catch (e) {
+              Log.logPrint(e);
+              _markStatusFetchFailed(user);
+            } finally {
+              await _incrementUpdatedCount();
+              _scheduleProgressiveSort();
+              if (policy.jitterMaxMs > 0) {
+                final span = max(0, policy.jitterMaxMs - policy.jitterMinMs);
+                final delayMs = policy.jitterMinMs + (span > 0 ? _random.nextInt(span + 1) : 0);
+                if (delayMs > 0) {
+                  await Future.delayed(Duration(milliseconds: delayMs));
+                }
+              }
+            }
+          }),
+        ),
+      );
+    } finally {
+      await singlePool.close();
+    }
+  }
+
+  Future<void> _incrementUpdatedCount({int delta = 1}) async {
+    await _lock.synchronized(() {
+      updatedCount += delta;
+    });
+  }
+
+  void _applyRoomStatus(
+    FollowUser item,
+    LiveRoomStatus status,
+    Set<FollowUser> dirtyFollows,
+  ) {
+    item.liveStatus.value = status.status ? 2 : 1;
+    item.cover.value = status.status ? status.cover : "";
+    item.title.value = status.title;
+    item.online.value = status.online;
+    _lastSuccessCheckedAt[item.id] = DateTime.now();
+
+    final categoryId = status.categoryId ?? "";
+    final categoryName = status.categoryName ?? "";
+    if (categoryId.isNotEmpty &&
+        (item.categoryId != categoryId || item.categoryName != categoryName)) {
+      item.categoryId = categoryId;
+      item.categoryName = categoryName;
+      dirtyFollows.add(item);
+    }
+  }
+
+  void _markStatusFetchFailed(FollowUser item) {
+    // 仅在尚未拿到任何有效状态时标记为 -1（获取失败），已有旧状态则保留以避免界面闪烁
+    if (item.liveStatus.value <= 0) {
+      item.liveStatus.value = -1;
+    }
   }
 
   /// 按平台分类查找已绑定该分类的标签
@@ -938,7 +1171,24 @@ class FollowService extends GetxService {
   @override
   void onClose() {
     updateTimer?.cancel();
+    _progressiveSortTimer?.cancel();
     subscription?.cancel();
     super.onClose();
   }
+}
+
+class _PlatformFetchPolicy {
+  final int batchSize;
+  final int batchConcurrency;
+  final int singleConcurrency;
+  final int jitterMinMs;
+  final int jitterMaxMs;
+
+  const _PlatformFetchPolicy({
+    this.batchSize = 0,
+    this.batchConcurrency = 1,
+    required this.singleConcurrency,
+    this.jitterMinMs = 0,
+    this.jitterMaxMs = 0,
+  });
 }

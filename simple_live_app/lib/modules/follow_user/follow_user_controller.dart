@@ -69,7 +69,21 @@ class FollowUserController extends BasePageController<FollowUser> {
 
   @override
   Future refreshData() async {
-    await FollowService.instance.loadData();
+    final currentTag = filterMode.value;
+    final isCustomTag =
+        currentTag.tag != "全部" && currentTag.tag != "直播中" && currentTag.tag != "未开播";
+    if (isCustomTag) {
+      final tagUserIds = currentTag.userId.toSet();
+      final tagUsers = FollowService.instance.followList
+          .where((user) => tagUserIds.contains(user.id))
+          .toList();
+      await FollowService.instance.loadData(
+        targetUsers: tagUsers,
+        force: true,
+      );
+    } else {
+      await FollowService.instance.loadData(force: true);
+    }
     updateTagList();
     super.refreshData();
   }
@@ -79,7 +93,8 @@ class FollowUserController extends BasePageController<FollowUser> {
     if (page > 1) {
       return Future.value([]);
     }
-    FollowService.instance.filterDataByTag(filterMode.value);
+    final hideOffline = AppSettingsController.instance.hideOfflineFollow.value;
+    FollowService.instance.filterDataByTag(filterMode.value, hideOffline: hideOffline);
     return FollowService.instance.curTagFollowList.value;
   }
 

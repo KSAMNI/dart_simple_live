@@ -568,6 +568,8 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
       addHistory();
       // 确认房间关注状态
       followed.value = FollowService.instance.getFollowExist("${site.id}_$roomId");
+      // 同步更新关注列表中该房间的状态与冷却时间，避免后台重复请求
+      FollowService.instance.syncRoomDetailStatus(site.id, roomId, detail.value!);
       online.value = detail.value!.online;
       liveStatus.value = detail.value!.status || detail.value!.isRecord;
       followUserBlock.value = FollowBlockService.instance.getBlock(siteId: site.id, roomId: roomId);

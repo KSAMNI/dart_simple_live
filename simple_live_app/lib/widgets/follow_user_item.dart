@@ -240,6 +240,7 @@ class FollowUserItem extends StatelessWidget {
 }
 
 enum LiveStatus {
+  failed('获取失败', Colors.orange),
   reading('读取中', Colors.grey),
   notLiving('未开播', Colors.grey),
   living('直播中', Colors.green),
@@ -257,6 +258,8 @@ enum LiveStatus {
         return cinema.liveRed;
       case LiveStatus.living:
         return cinema.onlineGreen;
+      case LiveStatus.failed:
+        return cinema.scAmber;
       case LiveStatus.notLiving:
       case LiveStatus.reading:
         return cinema.textMuted;
@@ -267,7 +270,9 @@ enum LiveStatus {
     if (playing) {
       return LiveStatus.watching;
     }
-    if (status == 0) {
+    if (status == -1) {
+      return LiveStatus.failed;
+    } else if (status == 0) {
       return LiveStatus.reading;
     } else if (status == 1) {
       return LiveStatus.notLiving;

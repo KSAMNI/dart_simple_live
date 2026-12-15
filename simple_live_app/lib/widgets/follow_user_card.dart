@@ -89,12 +89,12 @@ class FollowUserCard extends StatelessWidget {
         final status = item.liveStatus.value;
         final isLiving = status == 2;
         final isOffline = status == 1;
+        final isFailed = status == -1;
         final coverUrl = item.cover.value;
         final online = item.online.value;
         final liveTitle = item.title.value;
         final displayTitle =
             isLiving && liveTitle.isNotEmpty ? liveTitle : fallbackName;
-
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -114,12 +114,11 @@ class FollowUserCard extends StatelessWidget {
                       width: double.infinity,
                       height: double.infinity,
                     ),
-                    // 未开播时轻微压暗封面，突出在线直播间
-                    if (isOffline)
+                    // 未开播或获取失败时轻微压暗封面，突出在线直播间
+                    if (isOffline || isFailed)
                       ColoredBox(
                         color: const Color(0xFF0B0D12).withValues(alpha: 0.42),
                       ),
-                    // 顶部与底部柔和渐变遮罩
                     Positioned(
                       top: 0,
                       left: 0,
@@ -170,21 +169,27 @@ class FollowUserCard extends StatelessWidget {
                               decoration: BoxDecoration(
                                 color: isLiving
                                     ? cinema.liveRed
-                                    : (isOffline
-                                        ? cinema.textMuted
-                                        : AppColors.siteAccentColor(site.id)),
+                                    : (isFailed
+                                        ? cinema.scAmber
+                                        : (isOffline
+                                            ? cinema.textMuted
+                                            : AppColors.siteAccentColor(site.id))),
                                 shape: BoxShape.circle,
                               ),
                             ),
                             const SizedBox(width: 5),
                             Text(
-                              isOffline ? "未开播" : site.name,
+                              isFailed
+                                  ? "获取失败"
+                                  : (isOffline ? "未开播" : site.name),
                               style: TextStyle(
                                 fontSize: 11,
                                 fontWeight: FontWeight.w500,
-                                color: isOffline
-                                    ? Colors.white.withValues(alpha: 0.72)
-                                    : Colors.white,
+                                color: isFailed
+                                    ? cinema.scAmber
+                                    : (isOffline
+                                        ? Colors.white.withValues(alpha: 0.72)
+                                        : Colors.white),
                                 height: 1.1,
                               ),
                             ),

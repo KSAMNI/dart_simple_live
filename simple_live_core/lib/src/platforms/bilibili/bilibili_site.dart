@@ -28,12 +28,18 @@ class BiliBiliSite implements LiveSite {
   String buvid3 = "";
   String buvid4 = "";
   String accessId = "";
+  Future<Map>? _buvidFuture;
 
-  Future<Map<String, String>> getHeader() async {
+  Future<Map<String, String>> getHeader({Duration? timeout}) async {
     if (buvid3.isEmpty) {
-      var buvidInfo = await getBuvid();
-      buvid3 = buvidInfo["b_3"] ?? "";
-      buvid4 = buvidInfo["b_4"] ?? "";
+      _buvidFuture ??= getBuvid(timeout: timeout).whenComplete(() {
+        _buvidFuture = null;
+      });
+      var buvidInfo = await _buvidFuture!;
+      if (buvid3.isEmpty) {
+        buvid3 = buvidInfo["b_3"] ?? "";
+        buvid4 = buvidInfo["b_4"] ?? "";
+      }
     }
     return cookie.isEmpty
         ? {
@@ -256,15 +262,124 @@ class BiliBiliSite implements LiveSite {
     );
   }
 
-  Future<Map<String, dynamic>> getRoomInfo({required String roomId}) async {
+  Future<Map<String, dynamic>> getRoomInfo({
+    required String roomId,
+    Duration? timeout,
+  }) async {
     var url = "https://api.live.bilibili.com/xlive/web-room/v1/index/getInfoByRoom?room_id=$roomId";
-    var queryParams = await getWbiSign(url);
+    var queryParams = await getWbiSign(url, timeout: timeout);
     var result = await HttpClient.instance.getJson(
       "https://api.live.bilibili.com/xlive/web-room/v1/index/getInfoByRoom",
       queryParameters: queryParams,
-      header: await getHeader(),
+      header: await getHeader(timeout: timeout),
+      timeout: timeout,
     );
     return result["data"];
+  }
+
+  @override
+  bool get supportsBatchRoomStatus => true;
+
+  @override
+  Future<LiveRoomStatus> getRoomStatus({
+    required String roomId,
+    Duration? timeout,
+  }) async {
+    var data = await getRoomInfo(roomId: roomId, timeout: timeout);
+    var roomInfo = data["room_info"] as Map<String, dynamic>;
+    var isLive = (asT<int?>(roomInfo["live_status"]) ?? 0) == 1;
+    var realRoomId = roomInfo["room_id"]?.toString() ?? roomId;
+    return LiveRoomStatus(
+      roomId: roomId,
+      realRoomId: realRoomId,
+      status: isLive,
+      title: roomInfo["title"]?.toString() ?? "",
+      cover: isLive ? (roomInfo["cover"]?.toString() ?? "") : "",
+      online: asT<int?>(roomInfo["online"]) ?? 0,
+      categoryId: asT<int?>(roomInfo["area_id"])?.toString(),
+      categoryName: asT<String?>(roomInfo["area_name"]),
+    );
+  }
+
+  @override
+  Future<Map<String, LiveRoomStatus>> getRoomsStatus({
+    required List<String> roomIds,
+    Duration? timeout,
+  }) async {
+    if (roomIds.isEmpty) {
+      return <String, LiveRoomStatus>{};
+    }
+    final roomIdsQuery = roomIds
+        .map((id) => "room_ids=${Uri.encodeQueryComponent(id)}")
+        .join("&");
+    final url =
+        "https://api.live.bilibili.com/xlive/web-room/v1/index/getRoomBaseInfo?req_biz=web_room_componet&$roomIdsQuery";
+    final result = await HttpClient.instance.getJson(
+      url,
+      header: await getHeader(timeout: timeout),
+      timeout: timeout,
+    );
+    return parseBatchRoomBaseInfo(result, roomIds);
+  }
+
+  /// 解析 B 站 getRoomBaseInfo 批量响应，同时兼容长号与短号匹配
+  static Map<String, LiveRoomStatus> parseBatchRoomBaseInfo(
+    dynamic result,
+    List<String> requestedRoomIds,
+  ) {
+    final matched = <String, LiveRoomStatus>{};
+    if (result is! Map || result["code"] != 0) {
+      return matched;
+    }
+    final data = result["data"];
+    if (data is! Map) {
+      return matched;
+    }
+    final byRoomIds = data["by_room_ids"];
+    if (byRoomIds is! Map) {
+      return matched;
+    }
+
+    final lookup = <String, Map<String, dynamic>>{};
+    for (final entry in byRoomIds.entries) {
+      final raw = entry.value;
+      if (raw is! Map) {
+        continue;
+      }
+      final info = Map<String, dynamic>.from(raw);
+      final keyId = entry.key.toString();
+      lookup[keyId] = info;
+      final realId = info["room_id"]?.toString() ?? "";
+      if (realId.isNotEmpty) {
+        lookup[realId] = info;
+      }
+      final shortId = asT<int?>(info["short_id"]) ?? 0;
+      if (shortId > 0) {
+        lookup[shortId.toString()] = info;
+      }
+    }
+
+    for (final reqId in requestedRoomIds) {
+      final info = lookup[reqId];
+      if (info == null) {
+        continue;
+      }
+      final isLive = (asT<int?>(info["live_status"]) ?? 0) == 1;
+      final cover = info["cover"]?.toString() ?? "";
+      final keyframe = info["keyframe"]?.toString() ?? "";
+      final effectiveCover = cover.isNotEmpty ? cover : keyframe;
+      matched[reqId] = LiveRoomStatus(
+        roomId: reqId,
+        realRoomId: info["room_id"]?.toString() ?? reqId,
+        status: isLive,
+        title: info["title"]?.toString() ?? "",
+        cover: isLive ? effectiveCover : "",
+        online: asT<int?>(info["online"]) ?? 0,
+        categoryId: asT<int?>(info["area_id"])?.toString(),
+        categoryName: asT<String?>(info["area_name"]),
+      );
+    }
+    return matched;
   }
 
   @override
@@ -384,7 +499,7 @@ class BiliBiliSite implements LiveSite {
   ///   "b_4": "buvid4",
   /// }
   /// ```
-  Future<Map> getBuvid() async {
+  Future<Map> getBuvid({Duration? timeout}) async {
     try {
       if (cookie.contains("buvid3")) {
         return {
@@ -401,6 +516,7 @@ class BiliBiliSite implements LiveSite {
           "referer": kDefaultReferer,
           "cookie": cookie,
         },
+        timeout: timeout,
       );
       return result["data"];
     } catch (e) {
@@ -413,6 +529,7 @@ class BiliBiliSite implements LiveSite {
 
   static String kImgKey = '';
   static String kSubKey = '';
+  static Future<(String, String)>? _wbiKeysFuture;
   static const List<int> mixinKeyEncTab = [
     46,
     47,
@@ -480,14 +597,22 @@ class BiliBiliSite implements LiveSite {
     52
   ];
 
-  Future<(String, String)> getWbiKeys() async {
+  Future<(String, String)> getWbiKeys({Duration? timeout}) async {
     if (kImgKey.isNotEmpty && kSubKey.isNotEmpty) {
       return (kImgKey, kSubKey);
     }
+    _wbiKeysFuture ??= _fetchWbiKeys(timeout: timeout).whenComplete(() {
+      _wbiKeysFuture = null;
+    });
+    return await _wbiKeysFuture!;
+  }
+
+  Future<(String, String)> _fetchWbiKeys({Duration? timeout}) async {
     // 获取最新的 img_key 和 sub_key
     var resp = await HttpClient.instance.getJson(
       'https://api.bilibili.com/x/web-interface/nav',
-      header: await getHeader(),
+      header: await getHeader(timeout: timeout),
+      timeout: timeout,
     );
 
     var imgUrl = resp["data"]["wbi_img"]["img_url"].toString();
@@ -506,10 +631,8 @@ class BiliBiliSite implements LiveSite {
     return mixinKeyEncTab.fold("", (s, i) => s + origin[i]).substring(0, 32);
   }
 
-  Future<Map<String, String>> getWbiSign(String url) async {
-    var (imgKey, subKey) = await getWbiKeys();
-
-    // 为请求参数进行 wbi 签名
+  Future<Map<String, String>> getWbiSign(String url, {Duration? timeout}) async {
+    var (imgKey, subKey) = await getWbiKeys(timeout: timeout);
     var mixinKey = getMixinKey(imgKey + subKey);
     var currentTime = DateTime.now().millisecondsSinceEpoch ~/ 1000;
 

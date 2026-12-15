@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:simple_live_core/simple_live_core.dart';
+import 'package:simple_live_core/src/common/convert_helper.dart';
 import 'package:simple_live_core/src/common/http_client.dart';
 import 'package:simple_live_core/src/model/account_info.dart';
 import 'package:simple_live_core/src/model/account_qr_code.dart';
@@ -12,7 +13,6 @@ import 'package:simple_live_core/src/platforms/huya/tars/get_cdn_token_ex_req.da
 import 'package:simple_live_core/src/platforms/huya/tars/get_cdn_token_ex_resp.dart';
 import 'package:simple_live_core/src/platforms/huya/tars/types.dart';
 import 'package:tars_dart/tars/net/base_tars_http.dart';
-
 class HuyaSite implements LiveSite {
   static const String baseUrl = HuyaRequestParams.baseUrl;
   static const String wupUrl = HuyaRequestParams.wupUrl;
@@ -21,10 +21,11 @@ class HuyaSite implements LiveSite {
   // regex
   /// 匹配房间数据
   static const String ROOM_DATA_REGEX = HuyaRequestParams.ROOM_DATA_REGEX;
+  static final RegExp _roomDataRegExp = RegExp(ROOM_DATA_REGEX, multiLine: false);
 
   /// 匹配流数据
   static const String STREAM_REGEX = HuyaRequestParams.STREAM_REGEX;
-
+  static final RegExp _streamRegExp = RegExp(STREAM_REGEX);
   /// 匹配 YY ID
   static const String AYYUID_REGEX = HuyaRequestParams.AYYUID_REGEX;
 
@@ -228,13 +229,12 @@ class HuyaSite implements LiveSite {
       queryParameters: {},
       header: HuyaRequestParams.requestHeaders,
     );
-    // get_live_status
-    var roomData = RegExp(ROOM_DATA_REGEX, multiLine: false)
+    var roomData = _roomDataRegExp
         .firstMatch(resultText)
         ?.group(0)
         ?.replaceAll("var TT_ROOM_DATA = ", "");
     var streamData =
-        RegExp(STREAM_REGEX).firstMatch(resultText)?.group(0)?.replaceAll("stream: ", "").split('\n')[0] ?? '""';
+        _streamRegExp.firstMatch(resultText)?.group(0)?.replaceAll("stream: ", "").split('\n')[0] ?? '""';
     if (roomData != null) {
       try {
         Map<String, dynamic> roomDataJson = json.decode(roomData);
@@ -480,13 +480,88 @@ class HuyaSite implements LiveSite {
   }
 
   @override
+  bool get supportsBatchRoomStatus => false;
+
+  @override
+  Future<LiveRoomStatus> getRoomStatus({
+    required String roomId,
+    Duration? timeout,
+  }) async {
+    var resultText = await HttpClient.instance.getText(
+      "$baseUrl/$roomId",
+      queryParameters: {},
+      header: HuyaRequestParams.requestHeaders,
+      timeout: timeout,
+    );
+    return parseRoomStatusFromHtml(roomId, resultText);
+  }
+
+  /// 从虎牙直播间 HTML 中轻量解析状态（跳过线路/码率/弹幕构造）
+  static LiveRoomStatus parseRoomStatusFromHtml(String roomId, String html) {
+    var roomDataStr = _roomDataRegExp
+        .firstMatch(html)
+        ?.group(0)
+        ?.replaceAll("var TT_ROOM_DATA = ", "");
+    if (roomDataStr == null) {
+      throw Exception("无法解析虎牙房间状态: $roomId");
+    }
+    final Map<String, dynamic> roomDataJson = json.decode(roomDataStr);
+    final bool isLive = roomDataJson["state"] == "ON" && roomDataJson["isReplay"] == false;
+
+    String title = "";
+    String cover = "";
+    int online = 0;
+    String? categoryId;
+    String? categoryName;
+
+    var streamDataStr =
+        _streamRegExp.firstMatch(html)?.group(0)?.replaceAll("stream: ", "").split('\n')[0];
+    if (streamDataStr != null && streamDataStr.isNotEmpty) {
+      try {
+        final decoded = json.decode(streamDataStr);
+        if (decoded is Map && decoded["data"] is List && (decoded["data"] as List).isNotEmpty) {
+          final gameLiveInfo = decoded["data"][0]?["gameLiveInfo"];
+          if (gameLiveInfo is Map) {
+            title = gameLiveInfo["introduction"]?.toString() ?? "";
+            cover = isLive ? (gameLiveInfo["screenshot"]?.toString() ?? "") : "";
+            online = asT<int?>(gameLiveInfo["totalCount"]) ?? 0;
+            categoryId = gameLiveInfo["gid"]?.toString();
+            categoryName = gameLiveInfo["gameFullName"]?.toString();
+          }
+        }
+      } catch (e) {
+        CoreLog.error('虎牙轻量解析 stream 失败: $e');
+      }
+    }
+
+    return LiveRoomStatus(
+      roomId: roomId,
+      realRoomId: roomId,
+      status: isLive,
+      title: title,
+      cover: cover,
+      online: online,
+      categoryId: categoryId,
+      categoryName: categoryName,
+    );
+  }
+
+  @override
+  Future<Map<String, LiveRoomStatus>> getRoomsStatus({
+    required List<String> roomIds,
+    Duration? timeout,
+  }) async {
+    return <String, LiveRoomStatus>{};
+  }
+
+  @override
   Future<bool> getLiveStatus({required String roomId}) async {
     var resultText = await HttpClient.instance.getText(
       "$baseUrl/$roomId",
       queryParameters: {},
       header: HuyaRequestParams.requestHeaders,
     );
-    var jsonString = RegExp(ROOM_DATA_REGEX, multiLine: false)
+    var jsonString = _roomDataRegExp
         .firstMatch(resultText)
         ?.group(0)
         ?.replaceAll("var TT_ROOM_DATA = ", "");

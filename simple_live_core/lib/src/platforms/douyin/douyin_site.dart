@@ -24,6 +24,13 @@ class DouyinSite implements LiveSite {
   //only search
   String _cookie = '';
 
+  // 自动获取的 ttwid 缓存（防止每次查询重复 HEAD 请求）
+  String _cachedTtwid = '';
+  Future<String>? _ttwidFuture;
+
+  // 19 位一次性 roomId -> 固定 webRid 内存缓存
+  final Map<String, String> _webRidCache = {};
+
   static const String kDefaultReferer = "https://live.douyin.com";
 
   static const String kDefaultAuthority = "live.douyin.com";
@@ -34,24 +41,61 @@ class DouyinSite implements LiveSite {
     "User-Agent": DouyinRequestParams.kDefaultUserAgent,
   };
 
-  Future<Map<String, dynamic>> getRequestHeaders() async {
+  Map<String, dynamic> _baseHeaders() => {
+        "Authority": kDefaultAuthority,
+        "Referer": kDefaultReferer,
+        "User-Agent": DouyinRequestParams.kDefaultUserAgent,
+      };
+
+  Future<String> _ensureTtwid({Duration? timeout}) async {
+    if (_cachedTtwid.isNotEmpty) {
+      return _cachedTtwid;
+    }
+    _ttwidFuture ??= _fetchTtwid(timeout: timeout).whenComplete(() {
+      _ttwidFuture = null;
+    });
+    return await _ttwidFuture!;
+  }
+
+  Future<String> _fetchTtwid({Duration? timeout}) async {
     try {
-      if (_cookie.isNotEmpty && _cookie.contains('ttwid')) {
-        headers['cookie'] = _cookie;
-        return headers;
-      }
-      var head = await HttpClient.instance.head("https://live.douyin.com", header: headers);
+      var head = await HttpClient.instance.head(
+        "https://live.douyin.com",
+        header: _baseHeaders(),
+        timeout: timeout,
+      );
       head.headers["set-cookie"]?.forEach((element) {
         var cookie = element.split(";")[0];
         if (cookie.contains("ttwid")) {
-          final newCookie = '$cookie; $_cookie';
-          headers['cookie'] = newCookie;
+          _cachedTtwid = cookie;
         }
       });
-      return headers;
     } catch (e) {
       CoreLog.error(e);
-      return headers;
+    }
+    return _cachedTtwid;
+  }
+
+  Future<Map<String, dynamic>> getRequestHeaders({Duration? timeout}) async {
+    final reqHeaders = _baseHeaders();
+    try {
+      if (_cookie.isNotEmpty && _cookie.contains('ttwid')) {
+        reqHeaders['cookie'] = _cookie;
+        headers['cookie'] = _cookie;
+        return reqHeaders;
+      }
+      final ttwid = await _ensureTtwid(timeout: timeout);
+      if (ttwid.isNotEmpty) {
+        final newCookie = _cookie.isNotEmpty ? '$ttwid; $_cookie' : ttwid;
+        reqHeaders['cookie'] = newCookie;
+        headers['cookie'] = newCookie;
+      } else if (_cookie.isNotEmpty) {
+        reqHeaders['cookie'] = _cookie;
+      }
+      return reqHeaders;
+    } catch (e) {
+      CoreLog.error(e);
+      return reqHeaders;
     }
   }
 
@@ -187,22 +231,84 @@ class DouyinSite implements LiveSite {
     // webRid是固定的，用户每次开播都是同一个webRid
     // webRid一般长度为11-12位，例如：416144012050
     // 这里简单进行判断，如果roomId长度小于15，则认为是webRid
-    var webRid = roomId;
-    if (roomId.length > 16) {
-      webRid = await _getWebRid(roomId);
-    }
+    var webRid = await _resolveWebRid(roomId);
     return await getRoomDetailByWebRid(webRid);
   }
 
+  Future<String> _resolveWebRid(String roomId, {Duration? timeout}) async {
+    if (roomId.length <= 16) {
+      return roomId;
+    }
+    final cached = _webRidCache[roomId];
+    if (cached != null && cached.isNotEmpty) {
+      return cached;
+    }
+    final webRid = await _getWebRid(roomId, timeout: timeout);
+    if (webRid.isNotEmpty && webRid != roomId) {
+      _webRidCache[roomId] = webRid;
+    }
+    return webRid;
+  }
+
   /// 非webRid转webRid
-  Future<String> _getWebRid(String roomId) async {
+  Future<String> _getWebRid(String roomId, {Duration? timeout}) async {
     var baseUrl = "https://webcast.amemv.com/douyin/webcast/reflow/";
     var response = await HttpClient.instance.getText(
       "$baseUrl$roomId",
+      timeout: timeout,
     );
     final reg = RegExp(r'mysteryMan\\":1,\\\"webRid\\\":\\\"([^\\"]+)\\\",\\\"desensitizedNickname');
     var webRid = reg.firstMatch(response)?.group(1) ?? "";
     return webRid.isEmpty ? roomId : webRid;
+  }
+
+  @override
+  bool get supportsBatchRoomStatus => false;
+
+  @override
+  Future<LiveRoomStatus> getRoomStatus({
+    required String roomId,
+    Duration? timeout,
+  }) async {
+    final webRid = await _resolveWebRid(roomId, timeout: timeout);
+    try {
+      final data = await _getRoomDataByApi(webRid, timeout: timeout);
+      final roomData = data["data"][0];
+      final roomStatus = (asT<int?>(roomData["status"]) ?? 0) == 2;
+      return LiveRoomStatus(
+        roomId: roomId,
+        realRoomId: webRid,
+        status: roomStatus,
+        title: roomData["title"]?.toString() ?? "",
+        cover: roomStatus ? (roomData["cover"]?["url_list"]?[0]?.toString() ?? "") : "",
+        online: roomStatus ? (asT<int?>(roomData["room_view_stats"]?["display_value"]) ?? 0) : 0,
+        categoryId: roomData["partition_id"]?.toString(),
+        categoryName: roomData["partition_type_name"]?.toString(),
+      );
+    } catch (e) {
+      CoreLog.error(e);
+    }
+    final state = await _getRoomDataByHtml(webRid, timeout: timeout);
+    final room = state["roomStore"]["roomInfo"]["room"];
+    final roomStatus = (asT<int?>(room["status"]) ?? 0) == 2;
+    return LiveRoomStatus(
+      roomId: roomId,
+      realRoomId: webRid,
+      status: roomStatus,
+      title: room["title"]?.toString() ?? "",
+      cover: roomStatus ? (room["cover"]?["url_list"]?[0]?.toString() ?? "") : "",
+      online: roomStatus ? (asT<int?>(room["room_view_stats"]?["display_value"]) ?? 0) : 0,
+      categoryId: room["partition_id"]?.toString(),
+      categoryName: room["partition_type_name"]?.toString(),
+    );
+  }
+
+  @override
+  Future<Map<String, LiveRoomStatus>> getRoomsStatus({
+    required List<String> roomIds,
+    Duration? timeout,
+  }) async {
+    return <String, LiveRoomStatus>{};
   }
 
   /// 通过roomId获取直播间信息
@@ -374,16 +480,18 @@ class DouyinSite implements LiveSite {
 
   /// 进入直播间前需要先获取cookie
   /// - [webRid] 直播间RID
-  Future<String> _getWebCookie(String webRid) async {
+  Future<String> _getWebCookie(String webRid, {Duration? timeout}) async {
     var headResp = await HttpClient.instance.head(
       "https://live.douyin.com/$webRid",
-      header: headers,
+      header: _baseHeaders(),
+      timeout: timeout,
     );
     var dyCookie = "";
     headResp.headers["set-cookie"]?.forEach((element) {
       var cookie = element.split(";")[0];
       if (cookie.contains("ttwid")) {
         dyCookie += "$cookie;";
+        _cachedTtwid = cookie;
       }
       if (cookie.contains("__ac_nonce")) {
         dyCookie += "$cookie;";
@@ -397,8 +505,8 @@ class DouyinSite implements LiveSite {
 
   /// 通过webRid获取直播间Web信息
   /// - [webRid] 直播间RID
-  Future<Map> _getRoomDataByHtml(String webRid) async {
-    var dyCookie = await _getWebCookie(webRid);
+  Future<Map> _getRoomDataByHtml(String webRid, {Duration? timeout}) async {
+    var dyCookie = await _getWebCookie(webRid, timeout: timeout);
     var result = await HttpClient.instance.getText(
       "https://live.douyin.com/$webRid",
       queryParameters: {},
@@ -408,6 +516,7 @@ class DouyinSite implements LiveSite {
         "Cookie": dyCookie,
         "User-Agent": DouyinRequestParams.kDefaultUserAgent,
       },
+      timeout: timeout,
     );
 
     var renderData = RegExp(r'\{\\"state\\":\{\\"appStore.*?\]\\n').firstMatch(result)?.group(0) ?? "";
@@ -418,8 +527,8 @@ class DouyinSite implements LiveSite {
 
   /// 通过webRid获取直播间Web信息
   /// - [webRid] 直播间RID
-  Future<Map> _getRoomDataByApi(String webRid) async {
-    var requestHeader = await getRequestHeaders();
+  Future<Map> _getRoomDataByApi(String webRid, {Duration? timeout}) async {
+    var requestHeader = await getRequestHeaders(timeout: timeout);
     var queryParams = {
       'app_name': 'douyin_web',
       'enter_from': 'web_live',
@@ -432,6 +541,7 @@ class DouyinSite implements LiveSite {
     var result = await HttpClient.instance.getJson(
       targetUrl,
       header: requestHeader,
+      timeout: timeout,
     );
     return result["data"];
   }

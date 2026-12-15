@@ -112,7 +112,7 @@ class FollowSettingsPage extends GetView<FollowAppSettingsController> {
                       () => SettingsSwitch(
                         value: controller.appC.followSnapshotEnable.value,
                         title: "直播状态快照",
-                        subtitle: "恢复短时间内直播状态，降低风控风险",
+                        subtitle: "冷启动先展示缓存状态，并在后台静默刷新最新状态",
                         onChanged: (e) {
                           controller.appC.setFollowSnapshotEnable(e);
                         },
@@ -183,7 +183,7 @@ class FollowSettingsPage extends GetView<FollowAppSettingsController> {
                       () => SettingsNumber(
                         value: controller.appC.updateFollowThreadCount.value,
                         title: "更新线程数",
-                        subtitle: "多线程可以能更快的完成加载，但可能会因为请求太频繁导致读取状态失败",
+                        subtitle: "单平台最大并发上限，各平台独立并行；抖音自动限流防风控",
                         min: 1,
                         max: 12,
                         onChanged: (e) {

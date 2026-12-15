@@ -201,17 +201,28 @@ class DouyuSite implements LiveSite {
     );
   }
 
-  // 斗鱼房间信息只带 cate1_id / cate2_id，分类名需要从分类接口反查（带缓存）
+  // 斗鱼房间信息只带 cate1_id / cate2_id，分类名需要从分类接口反查（带缓存 + single-flight）
   static final Map<String, String> _cate1NameCache = {};
   static final Map<String, String> _cate2NameCache = {};
   static bool _cateNameCacheLoaded = false;
+  static Future<void>? _cateNameCacheFuture;
 
-  Future<void> _loadCateNameCache() async {
+  Future<void> _loadCateNameCache({Duration? timeout}) async {
     if (_cateNameCacheLoaded) {
       return;
     }
+    _cateNameCacheFuture ??= _fetchCateNameCache(timeout: timeout).whenComplete(() {
+      _cateNameCacheFuture = null;
+    });
+    await _cateNameCacheFuture;
+  }
+
+  Future<void> _fetchCateNameCache({Duration? timeout}) async {
     try {
-      var result = await HttpClient.instance.getJson("https://m.douyu.com/api/cate/list");
+      var result = await HttpClient.instance.getJson(
+        "https://m.douyu.com/api/cate/list",
+        timeout: timeout,
+      );
       for (var item in result["data"]["cate1Info"]) {
         _cate1NameCache[item["cate1Id"].toString()] = item["cate1Name"].toString();
       }
@@ -259,13 +270,17 @@ class DouyuSite implements LiveSite {
     return LiveSearchRoomResult(hasMore: hasMore, items: items);
   }
 
-  Future<Map> _getRoomInfo(String roomId) async {
-    var result =
-        await HttpClient.instance.getJson("https://www.douyu.com/betard/$roomId", queryParameters: {}, header: {
-      'referer': 'https://www.douyu.com/$roomId',
-      'user-agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.0.0 Safari/537.36 Edg/114.0.1823.43',
-    });
+  Future<Map> _getRoomInfo(String roomId, {Duration? timeout}) async {
+    var result = await HttpClient.instance.getJson(
+      "https://www.douyu.com/betard/$roomId",
+      queryParameters: {},
+      header: {
+        'referer': 'https://www.douyu.com/$roomId',
+        'user-agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.0.0 Safari/537.36 Edg/114.0.1823.43',
+      },
+      timeout: timeout,
+    );
     Map roomInfo;
     if (result is String) {
       roomInfo = json.decode(result)["room"];
@@ -310,6 +325,43 @@ class DouyuSite implements LiveSite {
     }
     var hasMore = result["data"]["relateUser"].isNotEmpty;
     return LiveSearchAnchorResult(hasMore: hasMore, items: items);
+  }
+
+  @override
+  bool get supportsBatchRoomStatus => false;
+
+  @override
+  Future<LiveRoomStatus> getRoomStatus({
+    required String roomId,
+    Duration? timeout,
+  }) async {
+    final roomInfo = await _getRoomInfo(roomId, timeout: timeout);
+    final cate2Id = roomInfo["cate2_id"]?.toString() ?? "";
+    if (cate2Id.isNotEmpty) {
+      await _loadCateNameCache(timeout: timeout);
+    }
+    final roomName = roomInfo["room_name"]?.toString() ?? "";
+    final isLive = roomInfo["show_status"] == 1 &&
+        roomInfo["videoLoop"] != 1 &&
+        !roomName.startsWith("【回放】");
+    return LiveRoomStatus(
+      roomId: roomId,
+      realRoomId: roomInfo["room_id"]?.toString() ?? roomId,
+      status: isLive,
+      title: roomName,
+      cover: isLive ? (roomInfo["room_pic"]?.toString() ?? "") : "",
+      online: int.tryParse(roomInfo["room_biz_all"]?["hot"]?.toString() ?? "") ?? 0,
+      categoryId: cate2Id.isEmpty ? null : cate2Id,
+      categoryName: _cate2NameCache[cate2Id],
+    );
+  }
+
+  @override
+  Future<Map<String, LiveRoomStatus>> getRoomsStatus({
+    required List<String> roomIds,
+    Duration? timeout,
+  }) async {
+    return <String, LiveRoomStatus>{};
   }
 
   @override
