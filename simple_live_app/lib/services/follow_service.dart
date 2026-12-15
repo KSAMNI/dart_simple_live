@@ -213,22 +213,25 @@ class FollowService extends GetxService {
       curTagFollowList.assignAll(liveList);
     } else if (tag.tag == "未开播") {
       curTagFollowList.assignAll(notLiveList);
-    }else{ // tags from user
-      // 用一个新的列表来存储需要删除的 userId
-      List<String> toRemove = [];
-      for (var id in tag.userId) {
-        if (followList.any((x) => x.id == id)) {
-          // 找到对应的 followUser 添加到 curTagFollowList
-          curTagFollowList.add(followList.firstWhere((x) => x.id == id));
-        } else {
-          // 标记要删除的 id
-          toRemove.add(id);
+    } else { // tags from user
+      final followById = {for (final x in followList) x.id: x};
+      final seenIds = <String>{};
+      final cleanedIds = <String>[];
+      var tagDirty = false;
+      for (final id in tag.userId) {
+        final follow = followById[id];
+        if (follow == null || !seenIds.add(id)) {
+          tagDirty = true;
+          continue;
         }
+        cleanedIds.add(id);
+        curTagFollowList.add(follow);
       }
-      // 在遍历结束后统一移除不在 followList 中的 id
-      tag.userId.removeWhere((id) => toRemove.contains(id));
-      // 更新数据库
-      if (toRemove.isNotEmpty) {
+      // 清理已取关或重复的 userId
+      if (tagDirty) {
+        tag.userId
+          ..clear()
+          ..addAll(cleanedIds);
         DBService.instance.updateFollowTag(tag);
       }
       listSortByMethod(curTagFollowList, AppSettingsController.instance.followSortMethod.value);
@@ -272,8 +275,8 @@ class FollowService extends GetxService {
     if (follow.tag != '全部') {
       FollowUserTag? tagObj = followTagList.firstWhereOrNull((t) => t.tag == follow.tag);
       if (tagObj != null) {
-        // 自刷新和迁移逻辑一致：删旧增新
-        tagObj.userId.remove(follow.id);
+        // 自刷新和迁移逻辑一致：彻底去重后追加
+        tagObj.userId.removeWhere((id) => id == follow.id);
         tagObj.userId.add(follow.id);
         await updateFollowUserTag(tagObj);
       }

@@ -85,7 +85,7 @@ class FollowUserController extends BasePageController<FollowUser> {
       await FollowService.instance.loadData(force: true);
     }
     updateTagList();
-    super.refreshData();
+    await super.refreshData();
   }
 
   @override
@@ -95,7 +95,7 @@ class FollowUserController extends BasePageController<FollowUser> {
     }
     final hideOffline = AppSettingsController.instance.hideOfflineFollow.value;
     FollowService.instance.filterDataByTag(filterMode.value, hideOffline: hideOffline);
-    return FollowService.instance.curTagFollowList.value;
+    return List<FollowUser>.from(FollowService.instance.curTagFollowList);
   }
 
   void updateTagList() {

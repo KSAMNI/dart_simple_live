@@ -130,13 +130,14 @@ class BasePageController<T> extends BaseController {
   }
 
   Future loadData() async {
+    final isFirstPage = currentPage == 1;
     try {
       if (loadding) return;
       loadding = true;
       pageError.value = false;
       pageEmpty.value = false;
       notLogin.value = false;
-      pageLoadding.value = currentPage == 1;
+      pageLoadding.value = isFirstPage;
 
       var result = await getData(currentPage, pageSize);
       //是否可以加载更多
@@ -146,18 +147,18 @@ class BasePageController<T> extends BaseController {
         pageEmpty.value = false;
       } else {
         canLoadMore.value = false;
-        if (currentPage == 1) {
+        if (isFirstPage) {
           pageEmpty.value = true;
         }
       }
-      // 赋值数据
-      if (currentPage == 1) {
-        list.value = result;
+      // 赋值数据：首屏始终覆盖赋值，避免异步刷新插入导致重复追加
+      if (isFirstPage) {
+        list.assignAll(result);
       } else {
         list.addAll(result);
       }
     } catch (e) {
-      handleError(e, showPageError: currentPage == 1);
+      handleError(e, showPageError: isFirstPage);
     } finally {
       loadding = false;
       pageLoadding.value = false;
