@@ -183,7 +183,7 @@ class FollowSettingsPage extends GetView<FollowAppSettingsController> {
                       () => SettingsNumber(
                         value: controller.appC.updateFollowThreadCount.value,
                         title: "更新线程数",
-                        subtitle: "单平台最大并发上限，各平台独立并行；抖音自动限流防风控",
+                        subtitle: "单平台最大并发上限，各平台独立并行；抖音仅在请求失败时自动退避",
                         min: 1,
                         max: 12,
                         onChanged: (e) {

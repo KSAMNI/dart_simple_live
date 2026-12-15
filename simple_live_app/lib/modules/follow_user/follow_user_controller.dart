@@ -69,6 +69,15 @@ class FollowUserController extends BasePageController<FollowUser> {
 
   @override
   Future refreshData() async {
+    // 冷启动恢复快照后的首次刷新：先展示快照，延迟数秒再后台静默刷新，避免启动即打满网络
+    if (FollowService.instance.consumeSnapshotWarmStart()) {
+      FollowService.instance.scheduleWarmStartRefresh();
+      updateTagList();
+      await super.refreshData();
+      return;
+    }
+
+    // 手动刷新只触发后台刷新（不阻塞下拉指示器），卡片通过各自 Obx 渐进更新
     final currentTag = filterMode.value;
     final isCustomTag =
         currentTag.tag != "全部" && currentTag.tag != "直播中" && currentTag.tag != "未开播";
@@ -77,12 +86,12 @@ class FollowUserController extends BasePageController<FollowUser> {
       final tagUsers = FollowService.instance.followList
           .where((user) => tagUserIds.contains(user.id))
           .toList();
-      await FollowService.instance.loadData(
+      FollowService.instance.loadData(
         targetUsers: tagUsers,
         force: true,
       );
     } else {
-      await FollowService.instance.loadData(force: true);
+      FollowService.instance.loadData(force: true);
     }
     updateTagList();
     await super.refreshData();
