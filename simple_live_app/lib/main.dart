@@ -183,16 +183,22 @@ class MyApp extends StatelessWidget {
       ColorScheme? lightColorScheme;
       ColorScheme? darkColorScheme;
       if (lightDynamic != null && darkDynamic != null && isDynamicColor) {
-        lightColorScheme = lightDynamic;
-        darkColorScheme = darkDynamic;
+        lightColorScheme = AppColors.buildLightScheme(lightDynamic);
+        darkColorScheme = AppColors.buildDarkScheme(darkDynamic);
       } else {
-        lightColorScheme = ColorScheme.fromSeed(
-          seedColor: styleColor,
-          brightness: Brightness.light,
+        lightColorScheme = AppColors.buildLightScheme(
+          ColorScheme.fromSeed(
+            seedColor: styleColor,
+            brightness: Brightness.light,
+          ),
         );
-        darkColorScheme = ColorScheme.fromSeed(seedColor: styleColor, brightness: Brightness.dark);
+        darkColorScheme = AppColors.buildDarkScheme(
+          ColorScheme.fromSeed(
+            seedColor: styleColor,
+            brightness: Brightness.dark,
+          ),
+        );
       }
-      // 原生标题栏（Windows）取与 AppBar 相同的 surface 色，
       // 这里把实际生效的 ColorScheme 暴露给 WindowService。
       final schemeChanged =
           AppColors.lightColorScheme != lightColorScheme ||

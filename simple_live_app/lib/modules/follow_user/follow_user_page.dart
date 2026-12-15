@@ -20,60 +20,110 @@ class FollowUserPage extends GetView<FollowUserController> {
 
   @override
   Widget build(BuildContext context) {
-    var count = MediaQuery.of(context).size.width ~/ 350;
-    if (count < 1) count = 1;
-    var c = MediaQuery.of(context).size.width ~/ 200;
-    if (c < 2) {
-      c = 2;
-    }
+    final cinema = context.cinema;
+
     return Scaffold(
       appBar: AppBar(
-        title: const Text("关注用户"),
+        automaticallyImplyLeading: false,
+        toolbarHeight: 56,
+        titleSpacing: 16,
+        backgroundColor: cinema.surface,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              '关注',
+              style: TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.w700,
+                color: cinema.textPrimary,
+              ),
+            ),
+            AppStyle.hGap12,
+            _buildLiveCountPill(context),
+          ],
+        ),
         actions: [
-          PopupMenuButton(
+          IconButton(
+            tooltip: '排序方式',
+            onPressed: controller.showSortDialog,
+            icon: Icon(
+              Remix.sort_asc,
+              size: 19,
+              color: cinema.textSecondary,
+            ),
+          ),
+          Obx(() {
+            final isCompact =
+                AppSettingsController.instance.followStyleNotGrid.value;
+            return IconButton(
+              tooltip: isCompact ? '切换卡片视图' : '切换紧凑列表',
+              onPressed: () {
+                AppSettingsController.instance
+                    .setFollowStyleNotGrid(!isCompact);
+              },
+              icon: Icon(
+                isCompact ? Icons.grid_view_rounded : Icons.view_list_rounded,
+                size: 20,
+                color: cinema.textSecondary,
+              ),
+            );
+          }),
+          Obx(
+            () => FollowService.instance.updating.value
+                ? IconButton(
+                    tooltip: '正在刷新',
+                    onPressed: null,
+                    icon: SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                    ),
+                  )
+                : IconButton(
+                    tooltip: '刷新状态',
+                    onPressed: controller.refreshData,
+                    icon: Icon(
+                      Remix.refresh_line,
+                      size: 19,
+                      color: cinema.textSecondary,
+                    ),
+                  ),
+          ),
+          PopupMenuButton<int>(
+            tooltip: '更多选项',
+            icon: Icon(
+              Icons.more_vert_rounded,
+              size: 20,
+              color: cinema.textSecondary,
+            ),
             itemBuilder: (context) {
               return const [
-                PopupMenuItem(
-                  value: 0,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Remix.trophy_line),
-                      AppStyle.hGap12,
-                      Text("赛事订阅"),
-                    ],
-                  ),
-                ),
-                PopupMenuItem(
-                  value: 1,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Remix.blender_line),
-                      AppStyle.hGap12,
-                      Text("模式切换"),
-                    ],
-                  ),
-                ),
-                PopupMenuItem(
-                  value: 2,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Remix.sort_asc),
-                      AppStyle.hGap12,
-                      Text("按序排列"),
-                    ],
-                  ),
-                ),
                 PopupMenuItem(
                   value: 4,
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Remix.heart_line),
+                      Icon(Remix.heart_line, size: 18),
                       AppStyle.hGap12,
-                      Text("关注设置"),
+                      Text('关注设置'),
+                    ],
+                  ),
+                ),
+                PopupMenuItem(
+                  value: 0,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Remix.trophy_line, size: 18),
+                      AppStyle.hGap12,
+                      Text('赛事订阅'),
                     ],
                   ),
                 ),
@@ -83,111 +133,99 @@ class FollowUserPage extends GetView<FollowUserController> {
               if (value == 4) {
                 Get.toNamed(RoutePath.kSettingsFollow);
               } else if (value == 0) {
-                SmartDialog.showToast("此功能暂未开放！敬请期待！");
-              } else if (value == 1) {
-                controller.showFollowStyleDialog();
-              } else if (value == 2) {
-                controller.showSortDialog();
+                SmartDialog.showToast('此功能暂未开放！敬请期待！');
               }
             },
           ),
+          AppStyle.hGap4,
         ],
-        leading: Obx(
-          () => FollowService.instance.updating.value
-              ? const IconButton(
-                  onPressed: null,
-                  icon: SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                    ),
-                  ),
-                )
-              : IconButton(
-                  onPressed: () {
-                    controller.refreshData();
-                  },
-                  icon: const Icon(Icons.refresh),
-                ),
-        ),
       ),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: AppStyle.edgeInsetsL8,
-            child: Row(
-              children: [
-                Expanded(
-                  child: Obx(
-                    () => SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Wrap(
-                        spacing: 12,
-                        children: controller.tagList.map(
-                          (option) {
-                            return FilterButton(
-                              text: option.tag,
-                              selected: controller.filterMode.value == option,
-                              onTap: () {
-                                controller.setFilterMode(option);
-                              },
-                            );
-                          },
-                        ).toList(),
-                      ),
-                    ),
-                  ),
+          // 筛选标签条
+          Container(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+            decoration: BoxDecoration(
+              color: cinema.surface,
+              border: Border(
+                bottom: BorderSide(color: cinema.border, width: 1),
+              ),
+            ),
+            child: Obx(
+              () => SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Wrap(
+                  spacing: 10,
+                  children: controller.tagList.map((option) {
+                    return FilterButton(
+                      text: option.tag,
+                      selected: controller.filterMode.value == option,
+                      onTap: () {
+                        controller.setFilterMode(option);
+                      },
+                    );
+                  }).toList(),
                 ),
-              ],
+              ),
             ),
           ),
+          // 瀑布流卡片 / 紧凑列表内容区
           Expanded(
             child: KeepAliveWrapper(
-              child: Obx(
-                () {
-                  // temp
-                  final hide = AppSettingsController.instance.hideRemoveFollowButton.value;
-                  var mode = AppSettingsController.instance.followStyleNotGrid.value;
-                  var crossCount = mode ? count : c;
-                  var padding = mode ? null : AppStyle.edgeInsetsA12;
-                  double mainAxisSpacing = mode ? 0.0 : 12.0;
-                  return PageGridView(
-                    pageController: controller,
-                    padding: padding,
-                    firstRefresh: true,
-                    showPCRefreshButton: false,
-                    mainAxisSpacing: mainAxisSpacing,
-                    crossAxisSpacing: 12,
-                    crossAxisCount: crossCount,
-                    itemBuilder: (_, i) {
-                      var item = controller.list[i];
-                      var site = Sites.allSites[item.siteId]!;
-                      return mode
-                          ? FollowUserItem(
-                              item: item,
-                              onRemove: () {
-                                controller.removeFollow(item);
-                              },
-                              onTap: () {
-                                AppNavigator.toLiveRoomDetail(site: site, roomId: item.roomId);
-                              },
-                              onLongPress: () {
-                                // 长按弹出操作：设置标签或查看详情
-                                controller.showBottomMenu(item);
-                              },
-                            )
-                          : FollowUserCard(
-                              item,
-                              onFollowRemove: hide ? null : () => controller.removeFollow(item),
-                              onLongPress: () {
-                                // 长按弹出操作：设置标签或查看详情
-                                controller.showBottomMenu(item);
-                              },
-                            );
-                    },
-                  );
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final cardCols =
+                      (constraints.maxWidth / 240).floor().clamp(2, 6);
+                  final compactCols =
+                      (constraints.maxWidth / 360).floor().clamp(1, 4);
+
+                  return Obx(() {
+                    final hide = AppSettingsController
+                        .instance.hideRemoveFollowButton.value;
+                    final isCompact =
+                        AppSettingsController.instance.followStyleNotGrid.value;
+                    final crossCount = isCompact ? compactCols : cardCols;
+
+                    return PageGridView(
+                      pageController: controller,
+                      padding: AppStyle.edgeInsetsA16,
+                      firstRefresh: true,
+                      showPCRefreshButton: false,
+                      mainAxisSpacing: 14,
+                      crossAxisSpacing: 14,
+                      crossAxisCount: crossCount,
+                      itemBuilder: (_, i) {
+                        final item = controller.list[i];
+                        final site = Sites.allSites[item.siteId]!;
+                        return isCompact
+                            ? FollowUserItem(
+                                item: item,
+                                onRemove: () {
+                                  controller.removeFollow(item);
+                                },
+                                onTap: () {
+                                  AppNavigator.toLiveRoomDetail(
+                                    site: site,
+                                    roomId: item.roomId,
+                                  );
+                                },
+                                onLongPress: () {
+                                  controller.showBottomMenu(item);
+                                },
+                              )
+                            : FollowUserCard(
+                                item,
+                                onFollowRemove: hide
+                                    ? null
+                                    : () => controller.removeFollow(item),
+                                onLongPress: () {
+                                  controller.showBottomMenu(item);
+                                },
+                              );
+                      },
+                    );
+                  });
                 },
               ),
             ),
@@ -195,5 +233,55 @@ class FollowUserPage extends GetView<FollowUserController> {
         ],
       ),
     );
+  }
+
+  /// 顶栏实时开播数胶囊
+  Widget _buildLiveCountPill(BuildContext context) {
+    final cinema = context.cinema;
+
+    return Obx(() {
+      final liveCount = FollowService.instance.liveList.length;
+      final hasLive = liveCount > 0;
+
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: BoxDecoration(
+          color: hasLive
+              ? cinema.onlineGreen.withValues(alpha: 0.14)
+              : cinema.surfaceElevated,
+          borderRadius: AppStyle.radius24,
+          border: Border.all(
+            color: hasLive
+                ? cinema.onlineGreen.withValues(alpha: 0.32)
+                : cinema.border,
+            width: 1,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 6,
+              height: 6,
+              decoration: BoxDecoration(
+                color: hasLive ? cinema.onlineGreen : cinema.textMuted,
+                shape: BoxShape.circle,
+              ),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              '$liveCount 开播中',
+              style: TextStyle(
+                fontSize: 11.5,
+                height: 1.15,
+                fontWeight: FontWeight.w600,
+                color: hasLive ? cinema.onlineGreen : cinema.textMuted,
+                fontFeatures: AppStyle.tabularNums,
+              ),
+            ),
+          ],
+        ),
+      );
+    });
   }
 }

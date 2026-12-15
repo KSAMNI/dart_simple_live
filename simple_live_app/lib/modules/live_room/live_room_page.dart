@@ -1,9 +1,9 @@
 import 'dart:io';
 
 import 'package:floating/floating.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:get/get.dart';
 import 'package:lottie/lottie.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:remixicon/remixicon.dart';
 import 'package:simple_live_app/app/app_style.dart';
@@ -29,82 +29,60 @@ import 'package:simple_live_core/simple_live_core.dart';
 class LiveRoomPage extends GetView<LiveRoomController> {
   const LiveRoomPage({super.key});
 
+  /// 影院纯暗舞台底色，最大化视频沉浸对比度
+  static const Color _kStageColor = Color(0xFF05070B);
+
+  /// 深色模式聊天用户名柔和色板
+  static const List<Color> _kDarkNameColors = [
+    Color(0xFF60A5FA),
+    Color(0xFF34D399),
+    Color(0xFFF472B6),
+    Color(0xFFFBBF24),
+    Color(0xFFA78BFA),
+    Color(0xFF38BDF8),
+    Color(0xFFFB923C),
+    Color(0xFF2DD4BF),
+  ];
+
+  /// 浅色模式聊天用户名柔和色板
+  static const List<Color> _kLightNameColors = [
+    Color(0xFF2563EB),
+    Color(0xFF059669),
+    Color(0xFFDB2777),
+    Color(0xFFD97706),
+    Color(0xFF7C3AED),
+    Color(0xFF0284C7),
+    Color(0xFFEA580C),
+    Color(0xFF0D9488),
+  ];
+
   @override
   Widget build(BuildContext context) {
-    final page = Obx(
-      () {
-        if (controller.loadError.value) {
-          return Scaffold(
-            appBar: AppBar(
-              title: const Text("直播间加载失败"),
-            ),
-            body: Padding(
-              padding: AppStyle.edgeInsetsA12,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  LottieBuilder.asset(
-                    'assets/lotties/error.json',
-                    height: 140,
-                    repeat: false,
-                  ),
-                  const Text(
-                    "直播间加载失败",
-                    textAlign: TextAlign.center,
-                  ),
-                  AppStyle.vGap4,
-                  Text(
-                    controller.error?.toString() ?? "未知错误",
-                    textAlign: TextAlign.center,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 12, color: Colors.grey),
-                  ),
-                  AppStyle.vGap4,
-                  Text(
-                    "${controller.rxSite.value.id} - ${controller.rxRoomId.value}",
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(fontSize: 12, color: Colors.grey),
-                  ),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      TextButton.icon(
-                        onPressed: controller.copyErrorDetail,
-                        icon: const Icon(Remix.file_copy_line),
-                        label: const Text("复制信息"),
-                      ),
-                      TextButton.icon(
-                        onPressed: controller.refreshRoom,
-                        icon: const Icon(Remix.refresh_line),
-                        label: const Text("刷新"),
-                      ),
-                    ],
-                  )
-                ],
-              ),
-            ),
-          );
-        }
-        if (controller.fullScreenState.value) {
-          return PopScope(
-            canPop: false,
-            onPopInvokedWithResult: (e, r) {
-              controller.exitFull();
-            },
-            child: Scaffold(
-              body: buildMediaPlayer(),
-            ),
-          );
-        } else {
-          return buildPageUI();
-        }
-      },
-    );
+    final page = Obx(() {
+      if (controller.loadError.value) {
+        return _buildErrorPage(context);
+      }
+
+      if (controller.fullScreenState.value) {
+        return PopScope(
+          canPop: false,
+          onPopInvokedWithResult: (e, r) {
+            controller.exitFull();
+          },
+          child: Scaffold(
+            backgroundColor: _kStageColor,
+            body: buildMediaPlayer(),
+          ),
+        );
+      }
+
+      return buildPageUI();
+    });
+
     if (!Platform.isAndroid) {
       return page;
     }
+
     return PiPSwitcher(
       floating: controller.pip,
       childWhenDisabled: page,
@@ -112,317 +90,60 @@ class LiveRoomPage extends GetView<LiveRoomController> {
     );
   }
 
-  Widget buildPageUI() {
-    return OrientationBuilder(
-      builder: (context, orientation) {
-        return Obx(
-          () => Scaffold(
-            appBar: controller.showMessagePanel.value
-                ? AppBar(
-                    title: Obx(
-                      () => Text(controller.detail.value?.title ?? "直播间"),
-                    ),
-                    actions: buildAppbarActions(context),
-                  )
-                : null,
-            body: orientation == Orientation.portrait ? buildPhoneUI(context) : buildTabletUI(context),
-          ),
-        );
-      },
-    );
-  }
-
-  Widget buildPhoneUI(BuildContext context) {
-    return Column(
-      children: [
-        AspectRatio(
-          aspectRatio: 16 / 9,
-          child: buildMediaPlayer(),
-        ),
-        buildUserProfile(context),
-        buildMessageArea(),
-        buildBottomActions(context),
-      ],
-    );
-  }
-
-  Widget buildTabletUI(BuildContext context) {
-    return Column(
-      children: [
-        Expanded(
-          child: Row(
-            children: [
-              Expanded(
-                child: buildMediaPlayer(),
-              ),
-              Obx(
-                () => TweenAnimationBuilder<double>(
-                  tween: Tween<double>(
-                    end: controller.showMessagePanel.value ? 300 : 0,
-                  ),
-                  duration: const Duration(milliseconds: 200),
-                  curve: Curves.fastOutSlowIn,
-                  builder: (context, width, child) {
-                    return SizedBox(
-                      width: width,
-                      child: child,
-                    );
-                  },
-                  child: OverflowBox(
-                    alignment: Alignment.centerLeft,
-                    minWidth: 300,
-                    maxWidth: 300,
-                    child: SizedBox(
-                      width: 300,
-                      child: Column(
-                        children: [
-                          buildUserProfile(context),
-                          buildMessageArea(),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        Obx(
-          () => AnimatedSize(
-            duration: const Duration(milliseconds: 200),
-            curve: Curves.easeInOut,
-            alignment: Alignment.topCenter,
-            child: (controller.showControlsState.value || controller.showMessagePanel.value)
-                ? Container(
-                    decoration: BoxDecoration(
-                      color: Theme.of(context).cardColor,
-                      border: Border(
-                        top: BorderSide(
-                          color: Colors.grey.withAlpha(25),
-                        ),
-                      ),
-                    ),
-                    padding: AppStyle.edgeInsetsV4.copyWith(
-                      bottom: AppStyle.bottomBarHeight + 4,
-                    ),
-                    child: Row(
-                      children: [
-                        TextButton.icon(
-                          style: TextButton.styleFrom(
-                            textStyle: const TextStyle(fontSize: 14),
-                          ),
-                          onPressed: controller.refreshRoom,
-                          icon: const Icon(Remix.refresh_line),
-                          label: const Text("刷新"),
-                        ),
-                        Obx(
-                          () => controller.followed.value
-                              ? TextButton.icon(
-                                  style: TextButton.styleFrom(
-                                    textStyle: const TextStyle(fontSize: 14),
-                                  ),
-                                  onPressed: controller.removeFollowUser,
-                                  icon: const Icon(Remix.heart_fill),
-                                  label: const Text("取消关注"),
-                                )
-                              : TextButton.icon(
-                                  style: TextButton.styleFrom(
-                                    textStyle: const TextStyle(fontSize: 14),
-                                  ),
-                                  onPressed: controller.followUser,
-                                  icon: const Icon(Remix.heart_line),
-                                  label: const Text("关注"),
-                                ),
-                        ),
-                        // 分类（仅 Windows，未关注时隐藏）
-                        if (Platform.isWindows)
-                          Obx(
-                            () => controller.followed.value
-                                ? TextButton.icon(
-                                    style: TextButton.styleFrom(
-                                      textStyle: const TextStyle(fontSize: 14),
-                                    ),
-                                    onPressed: controller.showTagPicker,
-                                    icon: const Icon(Remix.price_tag_3_line),
-                                    label: Text(
-                                      "分类：${controller.currentFollowTag}",
-                                    ),
-                                  )
-                                : const SizedBox.shrink(),
-                          ),
-                        const Expanded(child: Center()),
-                        TextButton.icon(
-                          style: TextButton.styleFrom(
-                            textStyle: const TextStyle(fontSize: 14),
-                          ),
-                          onPressed: controller.share,
-                          icon: const Icon(Remix.share_line),
-                          label: const Text("分享"),
-                        ),
-                        (Platform.isWindows || Platform.isLinux)
-                            ? TextButton.icon(
-                                style: TextButton.styleFrom(
-                                  textStyle: const TextStyle(fontSize: 14),
-                                ),
-                                onPressed: controller.visitWebLive,
-                                icon: const Icon(Remix.chrome_fill),
-                                label: const Text("浏览器打开"),
-                              )
-                            : TextButton.icon(
-                                style: TextButton.styleFrom(
-                                  textStyle: const TextStyle(fontSize: 14),
-                                ),
-                                onPressed: controller.copyUrl,
-                                icon: const Icon(Remix.file_copy_line),
-                                label: const Text("复制链接"),
-                              ),
-                        Obx(
-                          () => IconButton(
-                            icon: controller.showMessagePanel.value
-                                ? Icon(Icons.chevron_right)
-                                : Icon(Icons.chevron_left),
-                            onPressed: () => controller.setShowMessagePanel(),
-                          ),
-                        ),
-                      ],
-                    ),
-                  )
-                : const SizedBox(width: double.infinity, height: 0),
-          ),
-        ),
-        //buildBottomActions(context),
-      ],
-    );
-  }
-
-  Widget buildMediaPlayer() {
-    var boxFit = BoxFit.contain;
-    double? aspectRatio;
-    if (AppSettingsController.instance.scaleMode.value == 0) {
-      boxFit = BoxFit.contain;
-    } else if (AppSettingsController.instance.scaleMode.value == 1) {
-      boxFit = BoxFit.fill;
-    } else if (AppSettingsController.instance.scaleMode.value == 2) {
-      boxFit = BoxFit.cover;
-    } else if (AppSettingsController.instance.scaleMode.value == 3) {
-      boxFit = BoxFit.contain;
-      aspectRatio = 16 / 9;
-    } else if (AppSettingsController.instance.scaleMode.value == 4) {
-      boxFit = BoxFit.contain;
-      aspectRatio = 4 / 3;
-    } else if (AppSettingsController.instance.scaleMode.value == 5) {
-      boxFit = BoxFit.contain;
-      double aspectByUser = AppSettingsController.instance.aspectByUser.value;
-      aspectRatio = aspectByUser;
-    }
-    return Stack(
-      children: [
-        Video(
-          key: controller.globalPlayerKey,
-          controller: controller.videoController,
-          pauseUponEnteringBackgroundMode: AppSettingsController.instance.playerAutoPause.value,
-          resumeUponEnteringForegroundMode: AppSettingsController.instance.playerAutoPause.value,
-          controls: (state) {
-            return playerControls(state, controller);
-          },
-          aspectRatio: aspectRatio,
-          fit: boxFit,
-          // 自己实现
-          wakelock: false,
-        ),
-        Obx(
-          () => Visibility(
-            visible: !controller.liveStatus.value,
-            child: const Center(
-              child: Text(
-                "未开播",
-                style: TextStyle(fontSize: 16, color: Colors.white),
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget buildUserProfile(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Theme.of(context).cardColor,
-        border: Border(
-          top: BorderSide(
-            color: Colors.grey.withAlpha(25),
-          ),
-          bottom: BorderSide(
-            color: Colors.grey.withAlpha(25),
-          ),
-        ),
+  Widget _buildErrorPage(BuildContext context) {
+    final cinema = context.cinema;
+    return Scaffold(
+      backgroundColor: cinema.canvas,
+      appBar: AppBar(
+        title: const Text("直播间加载失败"),
       ),
-      padding: AppStyle.edgeInsetsA8.copyWith(
-        left: 12,
-        right: 12,
-      ),
-      child: Obx(
-        () => Row(
-          mainAxisAlignment: MainAxisAlignment.start,
+      body: Padding(
+        padding: AppStyle.edgeInsetsA12,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Container(
-              decoration: BoxDecoration(
-                border: Border.all(color: Colors.grey.withAlpha(50)),
-                borderRadius: AppStyle.radius24,
-              ),
-              child: NetImage(
-                controller.detail.value?.userAvatar ?? "",
-                width: 48,
-                height: 48,
-                borderRadius: 24,
+            LottieBuilder.asset(
+              'assets/lotties/error.json',
+              height: 140,
+              repeat: false,
+            ),
+            Text(
+              "直播间加载失败",
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+                color: cinema.textPrimary,
               ),
             ),
-            AppStyle.hGap12,
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    controller.detail.value?.userName ?? "",
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  AppStyle.vGap4,
-                  Row(
-                    children: [
-                      Image.asset(
-                        controller.site.logo,
-                        width: 20,
-                      ),
-                      AppStyle.hGap4,
-                      Text(
-                        controller.site.name,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: Colors.grey,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
+            AppStyle.vGap4,
+            Text(
+              controller.error?.toString() ?? "未知错误",
+              textAlign: TextAlign.center,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 12, color: cinema.textMuted),
             ),
-            AppStyle.hGap12,
+            AppStyle.vGap4,
+            Text(
+              "${controller.rxSite.value.id} - ${controller.rxRoomId.value}",
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 12, color: cinema.textMuted),
+            ),
+            AppStyle.vGap8,
             Row(
-              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                const Icon(
-                  Remix.fire_fill,
-                  size: 20,
-                  color: Colors.orange,
+                TextButton.icon(
+                  onPressed: controller.copyErrorDetail,
+                  icon: const Icon(Remix.file_copy_line),
+                  label: const Text("复制信息"),
                 ),
-                AppStyle.hGap4,
-                Text(
-                  Utils.onlineToString(
-                    controller.detail.value?.online ?? 0,
-                  ),
-                  style: const TextStyle(fontSize: 14),
+                TextButton.icon(
+                  onPressed: controller.refreshRoom,
+                  icon: const Icon(Remix.refresh_line),
+                  label: const Text("刷新"),
                 ),
               ],
             ),
@@ -432,58 +153,72 @@ class LiveRoomPage extends GetView<LiveRoomController> {
     );
   }
 
-  Widget buildBottomActions(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Theme.of(context).cardColor,
-        border: Border(
-          top: BorderSide(
-            color: Colors.grey.withAlpha(25),
+  Widget buildPageUI() {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final isWide = constraints.maxWidth >= 720 ||
+            MediaQuery.orientationOf(context) == Orientation.landscape;
+        return isWide ? buildTabletUI(context) : buildPhoneUI(context);
+      },
+    );
+  }
+
+  /// 手机竖屏布局：紧凑顶栏 + 16:9 纯黑舞台 + 主播信息条 + 互动区 + 紧凑操作栏
+  Widget buildPhoneUI(BuildContext context) {
+    final cinema = context.cinema;
+    return Scaffold(
+      backgroundColor: cinema.canvas,
+      appBar: AppBar(
+        toolbarHeight: 48,
+        titleSpacing: 0,
+        backgroundColor: cinema.surface,
+        title: Obx(
+          () => Text(
+            controller.detail.value?.title ?? "直播间",
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+              color: cinema.textPrimary,
+            ),
           ),
         ),
+        actions: buildAppbarActions(context),
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(1),
+          child: Container(height: 1, color: cinema.border),
+        ),
       ),
-      padding: EdgeInsets.only(bottom: AppStyle.bottomBarHeight),
-      child: Row(
+      body: Column(
         children: [
-          Expanded(
-            child: Obx(
-              () => controller.followed.value
-                  ? TextButton.icon(
-                      style: TextButton.styleFrom(
-                        textStyle: const TextStyle(fontSize: 14),
-                      ),
-                      onPressed: controller.removeFollowUser,
-                      icon: const Icon(Remix.heart_fill),
-                      label: const Text("取消关注"),
-                    )
-                  : TextButton.icon(
-                      style: TextButton.styleFrom(
-                        textStyle: const TextStyle(fontSize: 14),
-                      ),
-                      onPressed: controller.followUser,
-                      icon: const Icon(Remix.heart_line),
-                      label: const Text("关注"),
-                    ),
+          Container(
+            color: _kStageColor,
+            child: AspectRatio(
+              aspectRatio: 16 / 9,
+              child: buildMediaPlayer(),
             ),
           ),
+          buildUserProfile(context),
+          Expanded(child: buildMessageArea(context)),
+          buildBottomActions(context),
+        ],
+      ),
+    );
+  }
+
+  /// 桌面/宽屏沉浸影院布局：单行影院顶栏 + 全高播放器舞台 + 可拖拽调宽右侧互动栏
+  Widget buildTabletUI(BuildContext context) {
+    return Scaffold(
+      backgroundColor: _kStageColor,
+      body: Column(
+        children: [
+          _buildCinemaTopBar(context),
           Expanded(
-            child: TextButton.icon(
-              style: TextButton.styleFrom(
-                textStyle: const TextStyle(fontSize: 14),
-              ),
-              onPressed: controller.refreshRoom,
-              icon: const Icon(Remix.refresh_line),
-              label: const Text("刷新"),
-            ),
-          ),
-          Expanded(
-            child: TextButton.icon(
-              style: TextButton.styleFrom(
-                textStyle: const TextStyle(fontSize: 14),
-              ),
-              onPressed: controller.share,
-              icon: const Icon(Remix.share_line),
-              label: const Text("分享"),
+            child: _ResizableSidePanel(
+              showPanel: controller.showMessagePanel,
+              stage: buildMediaPlayer(),
+              sidePanel: buildMessageArea(context),
             ),
           ),
         ],
@@ -491,34 +226,672 @@ class LiveRoomPage extends GetView<LiveRoomController> {
     );
   }
 
-  Widget buildMessageArea() {
-    return Expanded(
+  /// 宽屏单行影院顶栏（合并原 AppBar 与底部操作栏，纯享模式下自动隐藏）
+  Widget _buildCinemaTopBar(BuildContext context) {
+    final cinema = context.cinema;
+    final primary = Theme.of(context).colorScheme.primary;
+    final isDesktop =
+        Platform.isWindows || Platform.isLinux || Platform.isMacOS;
+
+    return Obx(() {
+      final showPanel = controller.showMessagePanel.value;
+      final showControls = controller.showControlsState.value;
+      final visible = showPanel || showControls;
+
+      return AnimatedSize(
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeInOut,
+        alignment: Alignment.topCenter,
+        child: visible
+            ? Container(
+                decoration: BoxDecoration(
+                  color: cinema.surface,
+                  border: Border(
+                    bottom: BorderSide(color: cinema.border, width: 1),
+                  ),
+                ),
+                child: SafeArea(
+                  bottom: false,
+                  child: SizedBox(
+                    height: 56,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      child: Row(
+                        children: [
+                          _buildTopIconButton(
+                            context,
+                            icon: Icons.arrow_back_rounded,
+                            tooltip: "返回",
+                            onTap: () => Get.back(),
+                          ),
+                          AppStyle.hGap8,
+                          // 主播 34px 圆形头像（带红圈微光边框）
+                          Obx(() {
+                            final avatar =
+                                controller.detail.value?.userAvatar ?? "";
+                            return Container(
+                              padding: const EdgeInsets.all(1.5),
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: cinema.liveRed.withValues(alpha: 0.8),
+                                  width: 1.5,
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color:
+                                        cinema.liveRed.withValues(alpha: 0.28),
+                                    blurRadius: 8,
+                                  ),
+                                ],
+                              ),
+                              child: ClipOval(
+                                child: NetImage(
+                                  avatar,
+                                  width: 34,
+                                  height: 34,
+                                  borderRadius: 17,
+                                ),
+                              ),
+                            );
+                          }),
+                          const SizedBox(width: 10),
+                          // 标题 + 次行元信息（主播名 · 平台色点与名称 · 人气值）
+                          Expanded(
+                            child: Obx(() {
+                              final detail = controller.detail.value;
+                              final site = controller.rxSite.value;
+                              final accent = AppColors.siteAccentColor(site.id);
+                              return Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    detail?.title ?? "直播间",
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w600,
+                                      color: cinema.textPrimary,
+                                      height: 1.2,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Row(
+                                    children: [
+                                      Flexible(
+                                        child: Text(
+                                          detail?.userName ?? "",
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            color: cinema.textSecondary,
+                                          ),
+                                        ),
+                                      ),
+                                      Text(
+                                        " · ",
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: cinema.textMuted,
+                                        ),
+                                      ),
+                                      Container(
+                                        width: 6,
+                                        height: 6,
+                                        decoration: BoxDecoration(
+                                          color: accent,
+                                          shape: BoxShape.circle,
+                                        ),
+                                      ),
+                                      AppStyle.hGap4,
+                                      Text(
+                                        site.name,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: cinema.textSecondary,
+                                        ),
+                                      ),
+                                      Text(
+                                        " · ",
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: cinema.textMuted,
+                                        ),
+                                      ),
+                                      const Icon(
+                                        Remix.fire_fill,
+                                        size: 13,
+                                        color: Colors.orange,
+                                      ),
+                                      const SizedBox(width: 3),
+                                      Text(
+                                        Utils.onlineToString(
+                                          detail?.online ?? 0,
+                                        ),
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: cinema.textSecondary,
+                                          fontFeatures: AppStyle.tabularNums,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              );
+                            }),
+                          ),
+                          AppStyle.hGap12,
+                          // 关注/已关注胶囊按钮
+                          Obx(() {
+                            final followed = controller.followed.value;
+                            final tone = followed ? cinema.liveRed : primary;
+                            return _buildCapsuleButton(
+                              tooltip: followed ? "取消关注" : "关注主播",
+                              icon: followed
+                                  ? Remix.heart_fill
+                                  : Remix.heart_line,
+                              label: followed ? "已关注" : "关注",
+                              foregroundColor: tone,
+                              backgroundColor: tone.withValues(alpha: 0.14),
+                              borderColor: tone.withValues(alpha: 0.36),
+                              onTap: followed
+                                  ? controller.removeFollowUser
+                                  : controller.followUser,
+                            );
+                          }),
+                          // 分类胶囊（仅 Windows，已关注时展示）
+                          if (Platform.isWindows)
+                            Obx(
+                              () => controller.followed.value
+                                  ? Padding(
+                                      padding: AppStyle.edgeInsetsL8,
+                                      child: _buildCapsuleButton(
+                                        tooltip: "切换关注分类",
+                                        icon: Remix.price_tag_3_line,
+                                        label:
+                                            "分类：${controller.currentFollowTag}",
+                                        foregroundColor: cinema.textSecondary,
+                                        backgroundColor: cinema.surfaceElevated,
+                                        borderColor: cinema.border,
+                                        onTap: controller.showTagPicker,
+                                      ),
+                                    )
+                                  : const SizedBox.shrink(),
+                            ),
+                          Container(
+                            width: 1,
+                            height: 18,
+                            margin: AppStyle.edgeInsetsH8,
+                            color: cinema.border,
+                          ),
+                          _buildTopIconButton(
+                            context,
+                            icon: Remix.refresh_line,
+                            tooltip: "刷新",
+                            onTap: controller.refreshRoom,
+                          ),
+                          _buildTopIconButton(
+                            context,
+                            icon: Remix.share_line,
+                            tooltip: "分享",
+                            onTap: controller.share,
+                          ),
+                          if (isDesktop)
+                            _buildTopIconButton(
+                              context,
+                              icon: Remix.chrome_fill,
+                              tooltip: "浏览器打开",
+                              onTap: controller.visitWebLive,
+                            )
+                          else
+                            _buildTopIconButton(
+                              context,
+                              icon: Remix.file_copy_line,
+                              tooltip: "复制链接",
+                              onTap: controller.copyUrl,
+                            ),
+                          _buildTopIconButton(
+                            context,
+                            icon: Icons.more_horiz,
+                            tooltip: "更多",
+                            onTap: showMore,
+                          ),
+                          Obx(() {
+                            final expanded = controller.showMessagePanel.value;
+                            return _buildTopIconButton(
+                              context,
+                              icon: expanded
+                                  ? Icons.chevron_right_rounded
+                                  : Icons.chevron_left_rounded,
+                              tooltip: expanded ? "收起互动栏" : "展开互动栏",
+                              active: expanded,
+                              onTap: () => controller.setShowMessagePanel(),
+                            );
+                          }),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              )
+            : const SizedBox(width: double.infinity, height: 0),
+      );
+    });
+  }
+
+  Widget _buildCapsuleButton({
+    required String tooltip,
+    required IconData icon,
+    required String label,
+    required Color foregroundColor,
+    required Color backgroundColor,
+    required Color borderColor,
+    required VoidCallback onTap,
+  }) {
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: backgroundColor,
+        shape: RoundedRectangleBorder(
+          borderRadius: AppStyle.radius24,
+          side: BorderSide(color: borderColor, width: 1),
+        ),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: AppStyle.radius24,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 14, color: foregroundColor),
+                const SizedBox(width: 5),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: foregroundColor,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTopIconButton(
+    BuildContext context, {
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback onTap,
+    bool active = false,
+  }) {
+    final cinema = context.cinema;
+    final primary = Theme.of(context).colorScheme.primary;
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: active ? primary.withValues(alpha: 0.14) : Colors.transparent,
+        borderRadius: AppStyle.radius8,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: AppStyle.radius8,
+          child: SizedBox(
+            width: 34,
+            height: 34,
+            child: Icon(
+              icon,
+              size: 18,
+              color: active ? primary : cinema.textSecondary,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget buildMediaPlayer() {
+    return Container(
+      color: _kStageColor,
+      child: Stack(
+        children: [
+          Obx(() {
+            var boxFit = BoxFit.contain;
+            double? aspectRatio;
+            final scaleMode = AppSettingsController.instance.scaleMode.value;
+            if (scaleMode == 0) {
+              boxFit = BoxFit.contain;
+            } else if (scaleMode == 1) {
+              boxFit = BoxFit.fill;
+            } else if (scaleMode == 2) {
+              boxFit = BoxFit.cover;
+            } else if (scaleMode == 3) {
+              boxFit = BoxFit.contain;
+              aspectRatio = 16 / 9;
+            } else if (scaleMode == 4) {
+              boxFit = BoxFit.contain;
+              aspectRatio = 4 / 3;
+            } else if (scaleMode == 5) {
+              boxFit = BoxFit.contain;
+              aspectRatio = AppSettingsController.instance.aspectByUser.value;
+            }
+            return Video(
+              key: controller.globalPlayerKey,
+              controller: controller.videoController,
+              pauseUponEnteringBackgroundMode:
+                  AppSettingsController.instance.playerAutoPause.value,
+              resumeUponEnteringForegroundMode:
+                  AppSettingsController.instance.playerAutoPause.value,
+              controls: (state) {
+                return playerControls(state, controller);
+              },
+              aspectRatio: aspectRatio,
+              fit: boxFit,
+              // 自己实现
+              wakelock: false,
+            );
+          }),
+          Obx(
+            () => Visibility(
+              visible: !controller.liveStatus.value,
+              child: const Center(
+                child: Text(
+                  "未开播",
+                  style: TextStyle(fontSize: 16, color: Colors.white),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 手机竖屏主播信息条
+  Widget buildUserProfile(BuildContext context) {
+    final cinema = context.cinema;
+    return Container(
+      decoration: BoxDecoration(
+        color: cinema.surface,
+        border: Border(
+          bottom: BorderSide(color: cinema.border, width: 1),
+        ),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      child: Obx(() {
+        final detail = controller.detail.value;
+        final site = controller.rxSite.value;
+        final accent = AppColors.siteAccentColor(site.id);
+
+        return Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(1.5),
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: cinema.liveRed.withValues(alpha: 0.75),
+                  width: 1.5,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: cinema.liveRed.withValues(alpha: 0.22),
+                    blurRadius: 6,
+                  ),
+                ],
+              ),
+              child: ClipOval(
+                child: NetImage(
+                  detail?.userAvatar ?? "",
+                  width: 38,
+                  height: 38,
+                  borderRadius: 19,
+                ),
+              ),
+            ),
+            AppStyle.hGap12,
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    detail?.userName ?? "",
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: cinema.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Row(
+                    children: [
+                      Container(
+                        width: 6,
+                        height: 6,
+                        decoration: BoxDecoration(
+                          color: accent,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      AppStyle.hGap4,
+                      Text(
+                        site.name,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: cinema.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            AppStyle.hGap12,
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: cinema.surfaceElevated,
+                borderRadius: AppStyle.radius24,
+                border: Border.all(color: cinema.border),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    Remix.fire_fill,
+                    size: 14,
+                    color: Colors.orange,
+                  ),
+                  AppStyle.hGap4,
+                  Text(
+                    Utils.onlineToString(detail?.online ?? 0),
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w500,
+                      color: cinema.textSecondary,
+                      fontFeatures: AppStyle.tabularNums,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        );
+      }),
+    );
+  }
+
+  /// 手机竖屏紧凑影院风底部操作栏
+  Widget buildBottomActions(BuildContext context) {
+    final cinema = context.cinema;
+    final primary = Theme.of(context).colorScheme.primary;
+    return Container(
+      decoration: BoxDecoration(
+        color: cinema.surface,
+        border: Border(
+          top: BorderSide(color: cinema.border, width: 1),
+        ),
+      ),
+      padding: EdgeInsets.fromLTRB(12, 8, 12, AppStyle.bottomBarHeight + 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: Obx(() {
+              final followed = controller.followed.value;
+              final tone = followed ? cinema.liveRed : primary;
+              return _buildPhoneActionPill(
+                icon: followed ? Remix.heart_fill : Remix.heart_line,
+                label: followed ? "已关注" : "关注",
+                foregroundColor: tone,
+                backgroundColor: tone.withValues(alpha: 0.14),
+                borderColor: tone.withValues(alpha: 0.34),
+                onTap: followed
+                    ? controller.removeFollowUser
+                    : controller.followUser,
+              );
+            }),
+          ),
+          AppStyle.hGap8,
+          Expanded(
+            child: _buildPhoneActionPill(
+              icon: Remix.refresh_line,
+              label: "刷新",
+              foregroundColor: cinema.textPrimary,
+              backgroundColor: cinema.surfaceElevated,
+              borderColor: cinema.border,
+              onTap: controller.refreshRoom,
+            ),
+          ),
+          AppStyle.hGap8,
+          Expanded(
+            child: _buildPhoneActionPill(
+              icon: Remix.share_line,
+              label: "分享",
+              foregroundColor: cinema.textPrimary,
+              backgroundColor: cinema.surfaceElevated,
+              borderColor: cinema.border,
+              onTap: controller.share,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPhoneActionPill({
+    required IconData icon,
+    required String label,
+    required Color foregroundColor,
+    required Color backgroundColor,
+    required Color borderColor,
+    required VoidCallback onTap,
+  }) {
+    return Material(
+      color: backgroundColor,
+      shape: RoundedRectangleBorder(
+        borderRadius: AppStyle.radius12,
+        side: BorderSide(color: borderColor, width: 1),
+      ),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: AppStyle.radius12,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, size: 15, color: foregroundColor),
+              const SizedBox(width: 5),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: foregroundColor,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 互动区（桌面右侧栏与手机竖屏共用）
+  Widget buildMessageArea(BuildContext context) {
+    final cinema = context.cinema;
+    final primary = Theme.of(context).colorScheme.primary;
+
+    return Container(
+      color: cinema.surface,
       child: DefaultTabController(
         length: 4,
         child: Column(
           children: [
-            TabBar(
-              indicatorSize: TabBarIndicatorSize.tab,
-              labelPadding: EdgeInsets.zero,
-              indicatorWeight: 1.0,
-              tabs: [
-                const Tab(
-                  text: "聊天",
+            // 精致紧凑的分段式导航栏
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              decoration: BoxDecoration(
+                color: cinema.surface,
+                border: Border(
+                  bottom: BorderSide(color: cinema.border, width: 1),
                 ),
-                Tab(
-                  child: Obx(
-                    () => Text(
-                      controller.superChats.isNotEmpty ? "SC(${controller.superChats.length})" : "SC",
-                    ),
+              ),
+              child: Container(
+                height: 34,
+                padding: const EdgeInsets.all(2),
+                decoration: BoxDecoration(
+                  color: cinema.canvas.withValues(alpha: 0.65),
+                  borderRadius: AppStyle.radius8,
+                  border: Border.all(color: cinema.border, width: 1),
+                ),
+                child: TabBar(
+                  dividerColor: Colors.transparent,
+                  indicatorSize: TabBarIndicatorSize.tab,
+                  splashBorderRadius: AppStyle.radius6,
+                  labelPadding: EdgeInsets.zero,
+                  indicator: BoxDecoration(
+                    color: cinema.surfaceElevated,
+                    borderRadius: AppStyle.radius6,
+                    border: Border.all(color: cinema.borderStrong, width: 0.8),
                   ),
+                  labelColor: cinema.textPrimary,
+                  unselectedLabelColor: cinema.textSecondary,
+                  labelStyle: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  unselectedLabelStyle: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w500,
+                  ),
+                  tabs: [
+                    const Tab(text: "聊天"),
+                    Tab(
+                      child: Obx(
+                        () => Text(
+                          controller.superChats.isNotEmpty
+                              ? "SC(${controller.superChats.length})"
+                              : "SC",
+                          style: const TextStyle(
+                            fontFeatures: AppStyle.tabularNums,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const Tab(text: "关注"),
+                    const Tab(text: "设置"),
+                  ],
                 ),
-                const Tab(
-                  text: "关注",
-                ),
-                const Tab(
-                  text: "设置",
-                ),
-              ],
+              ),
             ),
             Expanded(
               child: TabBarView(
@@ -531,7 +904,9 @@ class LiveRoomPage extends GetView<LiveRoomController> {
                           separatorBuilder: (_, i) => Obx(
                             () => SizedBox(
                               // *2与原来的EdgeInsets.symmetric(vertical: )做兼容
-                              height: AppSettingsController.instance.chatTextGap.value * 2,
+                              height:
+                                  AppSettingsController.instance.chatTextGap.value *
+                                      2,
                             ),
                           ),
                           padding: AppStyle.edgeInsetsA12,
@@ -541,18 +916,55 @@ class LiveRoomPage extends GetView<LiveRoomController> {
                             return buildMessageItem(item, context);
                           },
                         ),
+                        // 轻巧胶囊回到底部按钮
                         Visibility(
                           visible: controller.disableAutoScroll.value,
                           child: Positioned(
                             right: 12,
                             bottom: 12,
-                            child: ElevatedButton.icon(
-                              onPressed: () {
-                                controller.disableAutoScroll.value = false;
-                                controller.chatScrollToBottom();
-                              },
-                              icon: const Icon(Icons.expand_more),
-                              label: const Text("最新"),
+                            child: Material(
+                              color: cinema.surfaceElevated,
+                              elevation: 4,
+                              shadowColor: Colors.black.withValues(alpha: 0.35),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: AppStyle.radius24,
+                                side: BorderSide(
+                                  color: primary.withValues(alpha: 0.55),
+                                  width: 1,
+                                ),
+                              ),
+                              child: InkWell(
+                                borderRadius: AppStyle.radius24,
+                                onTap: () {
+                                  controller.disableAutoScroll.value = false;
+                                  controller.chatScrollToBottom();
+                                },
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 6,
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.expand_more_rounded,
+                                        size: 16,
+                                        color: primary,
+                                      ),
+                                      AppStyle.hGap4,
+                                      Text(
+                                        "最新",
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                          color: primary,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
                             ),
                           ),
                         ),
@@ -561,7 +973,7 @@ class LiveRoomPage extends GetView<LiveRoomController> {
                   ),
                   buildSuperChats(),
                   buildFollowList(),
-                  buildSettings(),
+                  buildSettings(context),
                 ],
               ),
             ),
@@ -571,88 +983,98 @@ class LiveRoomPage extends GetView<LiveRoomController> {
     );
   }
 
+  /// 按用户名哈希映射到可读柔和色板，便于区分多人弹幕
+  Color _chatUserColor(BuildContext context, String userName) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final palette = isDark ? _kDarkNameColors : _kLightNameColors;
+    return palette[(userName.hashCode & 0x7fffffff) % palette.length];
+  }
+
   Widget buildMessageItem(LiveMessage message, BuildContext context) {
+    final cinema = context.cinema;
     if (message.userName == "LiveSysMessage") {
       return Obx(
         () => SelectableText(
           message.message,
           style: TextStyle(
-            color: Colors.grey,
+            color: cinema.textMuted,
             fontSize: AppSettingsController.instance.chatTextSize.value,
           ),
         ),
       );
     }
 
-    return Obx(
-      () => AppSettingsController.instance.chatBubbleStyle.value
-          ? Row(
-              mainAxisAlignment: MainAxisAlignment.start,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Flexible(
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: Colors.blueGrey.withAlpha(25),
-                      //borderRadius: AppStyle.radius8,
-                      borderRadius: const BorderRadius.only(
-                        topRight: Radius.circular(12),
-                        bottomLeft: Radius.circular(12),
-                        bottomRight: Radius.circular(12),
-                      ),
-                    ),
-                    padding: AppStyle.edgeInsetsA4.copyWith(left: 12, right: 12),
-                    child: SelectableText.rich(
-                      TextSpan(
-                        text: "${message.userName}：",
-                        style: TextStyle(
-                          color: Colors.grey,
-                          fontSize: AppSettingsController.instance.chatTextSize.value,
-                        ),
-                        children: buildChatMessageSpans(
-                          context,
-                          message,
-                          TextStyle(
-                            color: Get.isDarkMode ? Colors.white : AppColors.black333,
-                            // 行内表情的高度按这份 style 的字号推算，必须与正文同源，
-                            // 否则用户调「聊天字号」后文字与表情尺寸脱节
-                            fontSize: AppSettingsController.instance.chatTextSize.value,
-                          ),
-                          emoticonsEnabled: AppSettingsController.instance.danmuEmoticonEnable.value,
-                        ),
-                      ),
-                      contextMenuBuilder: _contextMenuBuilderFor(
-                        message,
-                        fallback: _defaultContextMenu,
-                      ),
-                    ),
+    final userColor = _chatUserColor(context, message.userName);
+
+    return Obx(() {
+      final fontSize = AppSettingsController.instance.chatTextSize.value;
+      final emoticonsEnabled =
+          AppSettingsController.instance.danmuEmoticonEnable.value;
+      final bodyStyle = TextStyle(
+        color: cinema.textPrimary,
+        // 行内表情的高度按这份 style 的字号推算，必须与正文同源，
+        // 否则用户调「聊天字号」后文字与表情尺寸脱节
+        fontSize: fontSize,
+        height: 1.35,
+      );
+      final userSpan = TextSpan(
+        text: "${message.userName}：",
+        style: TextStyle(
+          color: userColor,
+          fontWeight: FontWeight.w500,
+          fontSize: fontSize,
+          height: 1.35,
+        ),
+        children: buildChatMessageSpans(
+          context,
+          message,
+          bodyStyle,
+          emoticonsEnabled: emoticonsEnabled,
+        ),
+      );
+
+      if (AppSettingsController.instance.chatBubbleStyle.value) {
+        return Row(
+          mainAxisAlignment: MainAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Flexible(
+              child: Container(
+                decoration: BoxDecoration(
+                  color: cinema.surfaceElevated,
+                  border: Border.all(color: cinema.border, width: 1),
+                  borderRadius: const BorderRadius.only(
+                    topLeft: Radius.circular(4),
+                    topRight: Radius.circular(12),
+                    bottomLeft: Radius.circular(12),
+                    bottomRight: Radius.circular(12),
                   ),
                 ),
-              ],
-            )
-          : SelectableText.rich(
-              TextSpan(
-                text: "${message.userName}：",
-                style: TextStyle(
-                  color: Colors.grey,
-                  fontSize: AppSettingsController.instance.chatTextSize.value,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
                 ),
-                children: buildChatMessageSpans(
-                  context,
-                  message,
-                  TextStyle(
-                    color: Get.isDarkMode ? Colors.white : AppColors.black333,
-                    fontSize: AppSettingsController.instance.chatTextSize.value,
+                child: SelectableText.rich(
+                  userSpan,
+                  contextMenuBuilder: _contextMenuBuilderFor(
+                    message,
+                    fallback: _defaultContextMenu,
                   ),
-                  emoticonsEnabled: AppSettingsController.instance.danmuEmoticonEnable.value,
                 ),
-              ),
-              contextMenuBuilder: _contextMenuBuilderFor(
-                message,
-                fallback: _contextMenuBuilder,
               ),
             ),
-    );
+          ],
+        );
+      }
+
+      return SelectableText.rich(
+        userSpan,
+        contextMenuBuilder: _contextMenuBuilderFor(
+          message,
+          fallback: _contextMenuBuilder,
+        ),
+      );
+    });
   }
 
   /// 会渲染出表情的消息，只在**选区里没有真实文字**时不建上下文菜单。
@@ -669,7 +1091,8 @@ class LiveRoomPage extends GetView<LiveRoomController> {
     required Widget Function(BuildContext, EditableTextState) fallback,
   }) {
     final rendersEmoticon =
-        AppSettingsController.instance.danmuEmoticonEnable.value && (message.emoticons?.isNotEmpty ?? false);
+        AppSettingsController.instance.danmuEmoticonEnable.value &&
+            (message.emoticons?.isNotEmpty ?? false);
     if (!rendersEmoticon) {
       return fallback;
     }
@@ -692,15 +1115,20 @@ class LiveRoomPage extends GetView<LiveRoomController> {
     return AdaptiveTextSelectionToolbar.editableText(editableTextState: state);
   }
 
-  Widget _contextMenuBuilder(BuildContext context, EditableTextState editableTextState) {
+  Widget _contextMenuBuilder(
+    BuildContext context,
+    EditableTextState editableTextState,
+  ) {
     // 入参要先剥掉表情占位符：拖选跨过 `白花300块[热]` 时选中文本里带着 \uFFFC，
     // 原样写进屏蔽表就与弹幕原文 `[热]` 永远匹配不上，屏蔽词静默失效
     return customContextMenuBuilder(
       context,
       editableTextState,
       {
-        '屏蔽用户': (s) => controller.addCurBlockAccount(stripEmoticonPlaceholder(s)),
-        '屏蔽关键词': (s) => controller.addCurBlockWord(stripEmoticonPlaceholder(s)),
+        '屏蔽用户': (s) =>
+            controller.addCurBlockAccount(stripEmoticonPlaceholder(s)),
+        '屏蔽关键词': (s) =>
+            controller.addCurBlockWord(stripEmoticonPlaceholder(s)),
       },
     );
   }
@@ -723,7 +1151,14 @@ class LiveRoomPage extends GetView<LiveRoomController> {
     );
   }
 
-  Widget buildSettings() {
+  Widget buildSettings(BuildContext context) {
+    final cinema = context.cinema;
+    final sectionStyle = TextStyle(
+      fontSize: 12.5,
+      fontWeight: FontWeight.w600,
+      color: cinema.textSecondary,
+    );
+
     return ListView(
       padding: AppStyle.edgeInsetsA12,
       children: [
@@ -733,16 +1168,16 @@ class LiveRoomPage extends GetView<LiveRoomController> {
             child: ListTile(
               leading: const Icon(Icons.timer_outlined),
               visualDensity: VisualDensity.compact,
-              title: Text("${parseDuration(controller.countdown.value)}后自动关闭"),
+              title: Text(
+                "${parseDuration(controller.countdown.value)}后自动关闭",
+                style: const TextStyle(fontFeatures: AppStyle.tabularNums),
+              ),
             ),
           ),
         ),
         Padding(
           padding: AppStyle.edgeInsetsA12,
-          child: Text(
-            "聊天区",
-            style: Get.textTheme.titleSmall,
-          ),
+          child: Text("聊天区", style: sectionStyle),
         ),
         SettingsCard(
           child: Column(
@@ -751,7 +1186,8 @@ class LiveRoomPage extends GetView<LiveRoomController> {
               Obx(
                 () => SettingsNumber(
                   title: "文字大小",
-                  value: AppSettingsController.instance.chatTextSize.value.toInt(),
+                  value:
+                      AppSettingsController.instance.chatTextSize.value.toInt(),
                   min: 8,
                   max: 36,
                   onChanged: (e) {
@@ -763,7 +1199,8 @@ class LiveRoomPage extends GetView<LiveRoomController> {
               Obx(
                 () => SettingsNumber(
                   title: "上下间隔",
-                  value: AppSettingsController.instance.chatTextGap.value.toInt(),
+                  value:
+                      AppSettingsController.instance.chatTextGap.value.toInt(),
                   min: 0,
                   max: 12,
                   onChanged: (e) {
@@ -786,10 +1223,7 @@ class LiveRoomPage extends GetView<LiveRoomController> {
         ),
         Padding(
           padding: AppStyle.edgeInsetsA12,
-          child: Text(
-            "更多设置",
-            style: Get.textTheme.titleSmall,
-          ),
+          child: Text("更多设置", style: sectionStyle),
         ),
         SettingsCard(
           child: Column(
@@ -801,7 +1235,8 @@ class LiveRoomPage extends GetView<LiveRoomController> {
               ),
               SettingsAction(
                 title: "用户屏蔽",
-                onTap: () => controller.showFollowBlockShield(blockWords: false),
+                onTap: () =>
+                    controller.showFollowBlockShield(blockWords: false),
               ),
               AppStyle.divider,
               SettingsAction(
@@ -843,7 +1278,8 @@ class LiveRoomPage extends GetView<LiveRoomController> {
                 return Obx(
                   () => FollowUserItem(
                     item: item,
-                    playing: controller.rxSite.value.id == item.siteId && controller.rxRoomId.value == item.roomId,
+                    playing: controller.rxSite.value.id == item.siteId &&
+                        controller.rxRoomId.value == item.roomId,
                     onTap: () {
                       controller.resetRoom(
                         Sites.allSites[item.siteId]!,
@@ -874,9 +1310,8 @@ class LiveRoomPage extends GetView<LiveRoomController> {
   List<Widget> buildAppbarActions(BuildContext context) {
     return [
       IconButton(
-        onPressed: () {
-          showMore();
-        },
+        onPressed: showMore,
+        tooltip: "更多",
         icon: const Icon(Icons.more_horiz),
       ),
     ];
@@ -1014,5 +1449,126 @@ class LiveRoomPage extends GetView<LiveRoomController> {
       return "${m.toString().padLeft(2, '0')}分钟${s.toString().padLeft(2, '0')}秒";
     }
     return "${s.toString().padLeft(2, '0')}秒";
+  }
+}
+
+/// 可拖拽调宽的宽屏右侧互动栏容器（支持鼠标拖拽与平滑收起/展开）
+class _ResizableSidePanel extends StatefulWidget {
+  final Widget stage;
+  final Widget sidePanel;
+  final RxBool showPanel;
+
+  const _ResizableSidePanel({
+    required this.stage,
+    required this.sidePanel,
+    required this.showPanel,
+  });
+
+  @override
+  State<_ResizableSidePanel> createState() => _ResizableSidePanelState();
+}
+
+class _ResizableSidePanelState extends State<_ResizableSidePanel> {
+  static const double _kDefaultWidth = 320.0;
+  static const double _kMinWidth = 260.0;
+  static const double _kMaxWidth = 460.0;
+
+  double _panelWidth = _kDefaultWidth;
+  bool _dragging = false;
+  bool _hovering = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final cinema = context.cinema;
+    final primary = Theme.of(context).colorScheme.primary;
+    final highlight = _dragging || _hovering;
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(child: widget.stage),
+        Obx(() {
+          final visible = widget.showPanel.value;
+          final targetWidth = visible ? _panelWidth : 0.0;
+
+          return Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // 6px 拖拽手柄：悬停/拖拽时高亮竖线提示
+              if (visible)
+                MouseRegion(
+                  cursor: SystemMouseCursors.resizeColumn,
+                  onEnter: (_) => setState(() => _hovering = true),
+                  onExit: (_) => setState(() => _hovering = false),
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onHorizontalDragStart: (_) =>
+                        setState(() => _dragging = true),
+                    onHorizontalDragUpdate: (details) {
+                      setState(() {
+                        _panelWidth = (_panelWidth - details.delta.dx)
+                            .clamp(_kMinWidth, _kMaxWidth);
+                      });
+                    },
+                    onHorizontalDragEnd: (_) =>
+                        setState(() => _dragging = false),
+                    onHorizontalDragCancel: () =>
+                        setState(() => _dragging = false),
+                    child: Container(
+                      width: 6,
+                      color: cinema.surface,
+                      child: Stack(
+                        alignment: Alignment.center,
+                        children: [
+                          Positioned.fill(
+                            left: 0,
+                            right: 5,
+                            child: ColoredBox(
+                              color: highlight
+                                  ? primary.withValues(alpha: 0.45)
+                                  : cinema.border,
+                            ),
+                          ),
+                          AnimatedContainer(
+                            duration: const Duration(milliseconds: 140),
+                            width: 2,
+                            height: highlight ? 48 : 28,
+                            decoration: BoxDecoration(
+                              color: highlight
+                                  ? primary.withValues(alpha: 0.85)
+                                  : cinema.borderStrong,
+                              borderRadius: AppStyle.radius4,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              // 拖拽时零延迟跟手，收起/展开时平滑过渡
+              AnimatedContainer(
+                duration: _dragging
+                    ? Duration.zero
+                    : const Duration(milliseconds: 200),
+                curve: Curves.fastOutSlowIn,
+                width: targetWidth,
+                clipBehavior: Clip.hardEdge,
+                decoration: BoxDecoration(color: cinema.surface),
+                child: OverflowBox(
+                  alignment: Alignment.centerLeft,
+                  minWidth: _panelWidth,
+                  maxWidth: _panelWidth,
+                  child: SizedBox(
+                    width: _panelWidth,
+                    child: widget.sidePanel,
+                  ),
+                ),
+              ),
+            ],
+          );
+        }),
+      ],
+    );
   }
 }

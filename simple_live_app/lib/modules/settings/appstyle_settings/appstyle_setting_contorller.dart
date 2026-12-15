@@ -22,7 +22,7 @@ class AppStyleSettingController extends GetxController {
 
   var themeMode = 0.obs;
   var isDynamic = false.obs;
-  var styleColor = 0xff3498db.obs;
+  var styleColor = 0xff38bdf8.obs;
   Rx<String?> curFontName = Rx<String?>(null);
   Rx<FontModel?> curFontModel = Rx<FontModel?>(null);
   final RxList<FontModel> fontList = <FontModel>[].obs;
@@ -30,7 +30,9 @@ class AppStyleSettingController extends GetxController {
   Rx<DownloadState> fontState = DownloadState.notDownloaded.obs;
 
   Future<void> init() async {
-    styleColor.value = LocalStorageService.instance.getValue(LocalStorageService.kStyleColor, 0xff3498db);
+    // 同步当前持久化主题模式，避免外观页单选状态错位
+    themeMode.value = AppSettingsController.instance.themeMode.value;
+    styleColor.value = LocalStorageService.instance.getValue(LocalStorageService.kStyleColor, 0xff38bdf8);
 
     isDynamic.value = LocalStorageService.instance.getValue(LocalStorageService.kIsDynamic, false);
     await fetchFonts();

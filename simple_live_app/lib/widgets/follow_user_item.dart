@@ -1,11 +1,12 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:get/get.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:remixicon/remixicon.dart';
 import 'package:simple_live_app/app/app_style.dart';
 import 'package:simple_live_app/app/sites.dart';
 import 'package:simple_live_app/models/db/follow_user.dart';
 import 'package:simple_live_app/widgets/net_image.dart';
 
+/// 关注主播列表项，带圆角状态徽标与清爽元数据排版
 class FollowUserItem extends StatelessWidget {
   final FollowUser item;
   final Function()? onRemove;
@@ -22,119 +23,205 @@ class FollowUserItem extends StatelessWidget {
     super.key,
   });
 
+  /// 构建圆角开播状态胶囊（观看中 / 直播中 / 未开播）
+  Widget _buildStatusBadge(LiveStatus status, CinemaColors cinema) {
+    final accentColor = status.semanticColor(cinema);
+    final isOffline = status == LiveStatus.notLiving || status == LiveStatus.reading;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
+      decoration: BoxDecoration(
+        color: isOffline
+            ? cinema.surfaceElevated
+            : accentColor.withValues(alpha: 0.14),
+        borderRadius: AppStyle.radius24,
+        border: Border.all(
+          color: isOffline
+              ? cinema.border
+              : accentColor.withValues(alpha: 0.32),
+          width: 1,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 6,
+            height: 6,
+            decoration: BoxDecoration(
+              color: accentColor,
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 5),
+          Text(
+            status.label,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: isOffline ? FontWeight.w400 : FontWeight.w500,
+              color: isOffline ? cinema.textMuted : accentColor,
+              height: 1.15,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    var site = Sites.allSites[item.siteId]!;
+    final site = Sites.allSites[item.siteId]!;
+    final cinema = context.cinema;
+    final displayName =
+        item.remark?.isNotEmpty == true ? item.remark! : item.userName;
+    final watchHours = "${(item.watchDurationSec / 3600).toStringAsFixed(1)}h";
+
     return Ink(
       decoration: BoxDecoration(
         gradient: playing
             ? LinearGradient(
-                begin: Alignment.bottomCenter,
-                end: Alignment.topCenter,
+                begin: Alignment.centerLeft,
+                end: Alignment.centerRight,
                 colors: [
-                  Colors.red.withValues(alpha: 0.06),
-                  Colors.transparent,
+                  cinema.liveRed.withValues(alpha: 0.12),
+                  cinema.liveRed.withValues(alpha: 0.02),
                 ],
               )
             : null,
       ),
       child: ListTile(
-        contentPadding: AppStyle.edgeInsetsL16.copyWith(right: 4),
-        leading: NetImage(
-          item.face,
-          width: 48,
-          height: 48,
-          borderRadius: 24,
+        contentPadding: AppStyle.edgeInsetsL16.copyWith(
+          right: onRemove == null ? 16 : 6,
         ),
+        leading: Obx(() {
+          final isLiving = item.liveStatus.value == 2;
+          final ringColor = playing
+              ? cinema.liveRed
+              : (isLiving ? cinema.onlineGreen : cinema.border);
+
+          return Container(
+            padding: EdgeInsets.all(playing || isLiving ? 1.5 : 0),
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: ringColor,
+                width: playing || isLiving ? 1.5 : 1,
+              ),
+            ),
+            child: NetImage(
+              item.face,
+              width: 44,
+              height: 44,
+              borderRadius: 22,
+            ),
+          );
+        }),
         title: Row(
-          mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             Expanded(
               child: Text(
-                item.remark?.isNotEmpty == true ? item.remark! : item.userName,
+                displayName,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w500,
+                  color: cinema.textPrimary,
+                ),
               ),
             ),
-            Obx(
-              () => Offstage(
-                offstage: item.liveStatus.value == 0,
-                child: Row(
+            Obx(() {
+              if (!playing && item.liveStatus.value == 0) {
+                return const SizedBox.shrink();
+              }
+              final status = LiveStatus.fromCode(
+                item.liveStatus.value,
+                playing: playing,
+              );
+              return Padding(
+                padding: const EdgeInsets.only(left: 10),
+                child: _buildStatusBadge(status, cinema),
+              );
+            }),
+          ],
+        ),
+        subtitle: Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Wrap(
+            spacing: 10,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              // 平台标识
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Image.asset(
+                    site.logo,
+                    width: 14,
+                    height: 14,
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    site.name,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: cinema.textSecondary,
+                      height: 1.2,
+                    ),
+                  ),
+                ],
+              ),
+              // 累计观看时长
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Remix.timer_2_line,
+                    size: 13,
+                    color: cinema.textMuted,
+                  ),
+                  const SizedBox(width: 3),
+                  Text(
+                    watchHours,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: cinema.textSecondary,
+                      height: 1.2,
+                      fontFeatures: AppStyle.tabularNums,
+                    ),
+                  ),
+                ],
+              ),
+              // 分组标签
+              if (item.tag.isNotEmpty)
+                Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    AppStyle.hGap12,
-                    Container(
-                      width: 8,
-                      height: 8,
-                      decoration: BoxDecoration(
-                        color: LiveStatus.fromCode(item.liveStatus.value, playing: playing).color,
-                        borderRadius: AppStyle.radius12,
-                      ),
+                    Icon(
+                      Remix.price_tag_3_line,
+                      size: 13,
+                      color: cinema.textMuted,
                     ),
-                    AppStyle.hGap4,
-                    Text(
-                      LiveStatus.fromCode(item.liveStatus.value, playing: playing).label,
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.normal,
-                        color: item.liveStatus.value == 2 ? null : Colors.grey,
+                    const SizedBox(width: 3),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 110),
+                      child: Text(
+                        item.tag,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: cinema.textSecondary,
+                          height: 1.2,
+                        ),
                       ),
                     ),
                   ],
                 ),
-              ),
-            ),
-          ],
-        ),
-        subtitle: Wrap(
-          runSpacing: 1.0,
-          children: [
-            Image.asset(
-              site.logo,
-              width: 16,
-            ),
-            AppStyle.hGap4,
-            Text(
-              site.name,
-              style: const TextStyle(
-                fontSize: 12,
-                color: Colors.grey,
-              ),
-            ),
-            AppStyle.hGap4,
-            Text.rich(
-              TextSpan(
-                children: [
-                  WidgetSpan(
-                    alignment: PlaceholderAlignment.bottom,
-                    child: Icon(Remix.timer_2_line, size: 15, color: Colors.grey),
-                  ),
-                  const TextSpan(text: '_'),
-                  TextSpan(
-                    text: "${(item.watchDurationSec / 3600).toStringAsFixed(1)}h",
-                  ),
-                ],
-              ),
-              style: const TextStyle(fontSize: 12, color: Colors.grey),
-            ),
-            AppStyle.hGap4,
-            Text.rich(
-              TextSpan(
-                children: [
-                  WidgetSpan(
-                    alignment: PlaceholderAlignment.bottom,
-                    child: Icon(Remix.price_tag_3_line, size: 15, color: Colors.grey),
-                  ),
-                  const TextSpan(text: '_'),
-                  TextSpan(text: item.tag),
-                ],
-              ),
-              style: const TextStyle(fontSize: 12, color: Colors.grey),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ],
+            ],
+          ),
         ),
         trailing: onRemove == null
             ? null
@@ -142,7 +229,8 @@ class FollowUserItem extends StatelessWidget {
                 onPressed: () {
                   onRemove?.call();
                 },
-                icon: const Icon(Remix.dislike_line),
+                color: cinema.textMuted,
+                icon: const Icon(Remix.dislike_line, size: 18),
               ),
         onTap: onTap,
         onLongPress: onLongPress,
@@ -161,6 +249,19 @@ enum LiveStatus {
 
   final String label;
   final Color color;
+
+  /// 映射到当前主题的影院语义色
+  Color semanticColor(CinemaColors cinema) {
+    switch (this) {
+      case LiveStatus.watching:
+        return cinema.liveRed;
+      case LiveStatus.living:
+        return cinema.onlineGreen;
+      case LiveStatus.notLiving:
+      case LiveStatus.reading:
+        return cinema.textMuted;
+    }
+  }
 
   static LiveStatus fromCode(int status, {bool playing = false}) {
     if (playing) {
